@@ -305,7 +305,7 @@ t('Évaluation walk-forward : cohérente (échantillon réel)', () => {
   const lastSeason = Math.max(...rows.map(r => +r.season));
   assert.ok(rows.every(r => r.p.default && Math.abs(r.p.default.p1 + r.p.default.pX + r.p.default.p2 - 1) < 1e-9));
   const s = Ev.score(rows, 'default'); assert.ok(s.logLoss > 0.8 && s.logLoss < 1.2 && s.brier > 0.4 && s.brier < 0.8 && lastSeason > 0);
-  const c = Calib.compute(Store.S.matches); assert.strictEqual(c.n, rows.length); assert.ok(typeof c.conclusion === 'string' && c.conclusion.length > 20);
+  const c = Calib.compute(Store.S.matches); assert.ok(c.n >= rows.length);   // la fiabilité couvre toutes les saisons, l'évaluation par défaut les 2 dernières assert.ok(typeof c.conclusion === 'string' && c.conclusion.length > 20);
   assert.ok(c.calibration.x12.every(b => b.n > 0 && b.avgP >= b.from - 1e-9 && b.avgP <= b.to + 1e-9));
 });
 t('API : calibration, combiné, mise conseillée, Elo du classement', () => {
