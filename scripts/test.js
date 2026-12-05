@@ -1,0 +1,253 @@
+'use strict';
+// Tests de logique sans ouvrir de port : node scripts/test.js
+const assert = require('assert');
+const M = require('../lib/model');
+const { parseClubElo, parseOpenFootball, parseEspn } = require('../lib/sources');
+const Store = require('../lib/store');
+const { handle } = require('../lib/api');
+const An = require('../lib/analysis');
+const Bets = require('../lib/bets');
+const OP = require('../lib/oddsprofile');
+const Al = require('../lib/algos');
+let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
+const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} != ${b}`);
+
+t('Poisson : 1N2 somme à 1, over/under et BTTS cohérents', () => {
+  for (const [lh, la] of [[1.5, 1.1], [0.4, 3.2], [2.2, 2.2]]) {
+    const s = M.summarize(M.scoreGrid(lh, la));
+    near(s.p1 + s.pX + s.p2, 1); near(s.over25 + s.under25, 1); near(s.btts + s.bttsNo, 1);
+    near(s.fair['1'], 1 / s.p1);
+  }
+  const s = M.summarize(M.scoreGrid(2.5, 0.6)); assert.ok(s.p1 > s.p2);
+});
+t('Value bets : marge = p*cote-1', () => {
+  const p = M.summarize(M.scoreGrid(1.8, 0.9));
+  const v = M.valueBets(p, { h: 2.0, d: 3.5, a: 4.0, o: 1.9, u: 1.95 });
+  near(v[0].edge, p.p1 * 2.0 - 1); assert.strictEqual(v.length, 5);
+});
+t('ClubElo : parse CSV', () => {
+  const c = parseClubElo('Rank,Club,Country,Level,Elo,From,To\nNone,Man City,ENG,1,2050.3,2026-12-01,2026-12-05\nNone,Paris SG,FRA,1,1980,2026-12-01,2026-12-05\n');
+  assert.strictEqual(Object.keys(c).length, 2); assert.strictEqual(c['man city'].elo, 2050.3);
+});
+t('openfootball : score après prolongation, année du calendrier', () => {
+  const m = parseOpenFootball('▪ Finals\n  Sat May 30 2026\n    18:00  Paris Saint-Germain FC (FRA) v Arsenal FC (ENG)  4-3 pen. 1-1 a.e.t. (1-1, 0-1)\n  Tue Aug 4\n    21:00  A (ENG) v B (ESP)\n', 'CL', 2025);
+  assert.deepStrictEqual([m[0].hg, m[0].ag, m[1].status], [1, 1, 'SCHEDULED']);
+});
+t('ESPN : parseur (terminé, à venir, reporté)', () => {
+  const ev = (date, name, completed, hs, as) => ({ date, season: { slug: 'league-phase' }, status: { type: { name, completed } },
+    competitions: [{ competitors: [{ homeAway: 'home', score: hs, team: { displayName: 'Atalanta BC' } }, { homeAway: 'away', score: as, team: { displayName: 'Ajax Amsterdam' } }] }] });
+  const m = parseEspn({ events: [ev('2026-11-26T17:45Z', 'STATUS_FULL_TIME', true, '2', '1'), ev('2026-12-10T20:00Z', 'STATUS_SCHEDULED', false, '0', '0'), ev('2026-12-11T20:00Z', 'STATUS_POSTPONED', false, '0', '0')] }, 'EL');
+  assert.strictEqual(m.length, 2); assert.deepStrictEqual([m[0].status, m[0].hg, m[0].ag, m[0].home, m[0].away], ['FINISHED', 2, 1, 'Atalanta', 'Ajax']);
+  assert.deepStrictEqual([m[1].status, m[1].hg], ['SCHEDULED', null]);
+});
+
+t('Séries : run() compte les matchs consécutifs les plus récents', () => {
+  assert.strictEqual(An.run([1, 0, 0, 0], x => x === 0), 3);
+  assert.strictEqual(An.run([0, 0, 1], x => x === 0), 0);
+  assert.strictEqual(An.run([], x => x === 0), 0);
+});
+t('Bankrolls : migration de l\'ancien format vers « Principale »', () => {
+  const d = Bets.migrate({ bankroll0: 250, bets: [{ id: 'a', status: 'won', stake: 10, odd: 2 }, { id: 'b', status: 'lost', stake: 10, odd: 2 }] });
+  assert.strictEqual(d.bankrolls.length, 1); assert.strictEqual(d.bankrolls[0].name, 'Principale'); assert.strictEqual(d.active, 'main');
+  assert.ok(d.bets.every(b => b.bankrollId === 'main'));
+  const v = Bets.view(d, 'main'); near(v.stats.bankroll, 250); assert.strictEqual(v.stats.hitRate, 0.5); near(v.stats.roi, 0);
+});
+t('Bankrolls : créer, renommer, parier, activer, supprimer (répertoire temporaire)', () => {
+  const dir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'df-'));
+  const code = `
+    const assert = require('assert'); const B = require('./lib/bets');
+    let v = B.list(); assert.strictEqual(v.bankrolls.length, 1);
+    v = B.createBankroll('Test', 50); const id = v.active; assert.notStrictEqual(id, 'main');
+    v = B.add({ label: 'A - B', market: '1', odd: 2, stake: 10 }); assert.strictEqual(v.bets.length, 1); assert.strictEqual(v.bets[0].bankrollId, id);
+    v = B.setStatus(v.bets[0].id, 'won'); assert.strictEqual(v.stats.bankroll, 60);
+    assert.strictEqual(B.list('main').bets.length, 0); assert.strictEqual(B.list('main').stats.bankroll, 100);
+    v = B.renameBankroll(id, 'Renommée'); assert.strictEqual(v.bankrolls.find(b => b.id === id).name, 'Renommée');
+    v = B.setActive('main'); assert.strictEqual(v.active, 'main');
+    v = B.deleteBankroll(id); assert.strictEqual(v.bankrolls.length, 1);
+    assert.throws(() => B.deleteBankroll('main'));
+    assert.throws(() => B.add({ label: 'x', market: '1', odd: 2, stake: 5, bankrollId: 'inconnue' }));`;
+  require('child_process').execFileSync(process.execPath, ['-e', code], { cwd: require('path').join(__dirname, '..'), env: { ...process.env, DATA_FOOT_DIR: dir } });
+  require('fs').rmSync(dir, { recursive: true, force: true });
+});
+
+t('Profilage de cotes : similarité, fréquences et ROI sur jeu synthétique', () => {
+  const mk = (id, h, d, a, hg, ag, comp = 'E0', o, u) => ({ id, comp, status: 'FINISHED', date: '2026-01-01', hg, ag, hthg: hg ? 1 : 0, htag: 0, odds: { h, d, a, o, u } });
+  const ms = [mk('1', 2.0, 3.4, 4.0, 2, 0, 'E0', 1.9, 1.9), mk('2', 2.1, 3.4, 3.9, 0, 1, 'E0', 1.9, 1.9), mk('3', 2.05, 3.3, 3.8, 1, 1, 'E0', 1.9, 1.9), mk('4', 1.5, 4, 7, 3, 0, 'E0'), mk('5', 2.0, 3.4, 4.0, 1, 0, 'SP1')];
+  const target = { h: 2.0, d: 3.4, a: 4.0 };
+  assert.deepStrictEqual(OP.similar(ms, target, 0.07).map(x => x.id), ['1', '2', '3', '5']);        // 4 : cotes trop éloignées
+  assert.deepStrictEqual(OP.similar(ms, target, 0.07, { comp: 'E0' }).map(x => x.id), ['1', '2', '3']);
+  assert.deepStrictEqual(OP.similar(ms, target, 0.02).map(x => x.id), ['1', '5']);                  // tolérance resserrée
+  assert.deepStrictEqual(OP.similar(ms, target, 0.07, { excludeId: '1' }).map(x => x.id), ['2', '3', '5']);
+  const r = OP.analyse(OP.similar(ms, target, 0.07, { comp: 'E0' }));
+  near(r.summary.p1 + r.summary.pN + r.summary.p2, 1); near(r.summary.p1, 1 / 3); near(r.summary.over25, 0); near(r.summary.over15, 2 / 3);
+  const o1 = r.outcomes['1']; near(o1.freq, 1 / 3); near(o1.roi, ((2.0 - 1) + -1 + -1) / 3); assert.ok(o1.roiCi[0] < o1.roi && o1.roi < o1.roiCi[1]);
+  near(r.outcomes['O2.5'].implied, 0.5); near(r.outcomes['O2.5'].freq, 0); near(r.outcomes['O2.5'].roi, -1); near(r.outcomes['U2.5'].roi, 0.9);
+  near(r.outcomes['O2.5'].freq + r.outcomes['U2.5'].freq, 1);
+  assert.deepStrictEqual([OP.level(10), OP.level(30), OP.level(100), OP.level(101)], ['faible', 'moyen', 'moyen', 'bon']);
+});
+
+t('Algorithmes : conditions (>=, <=, entre) et valeur non calculable', () => {
+  assert.ok(Al.testCond({ op: '>=', a: 0.5 }, 0.5) && !Al.testCond({ op: '>=', a: 0.5 }, 0.49));
+  assert.ok(Al.testCond({ op: '<=', a: 2 }, 2) && !Al.testCond({ op: '<=', a: 2 }, 2.01));
+  assert.ok(Al.testCond({ op: 'between', a: 1.4, b: 2.5 }, 2) && !Al.testCond({ op: 'between', a: 1.4, b: 2.5 }, 3));
+  assert.ok(!Al.testCond({ op: '>=', a: 0 }, null) && !Al.testCond({ op: '>=', a: 0 }, NaN));
+  assert.throws(() => Al.clean({ name: 'x', market: 'ZZ', conditions: [] })); assert.throws(() => Al.clean({ name: '', market: '1' }));
+  assert.throws(() => Al.clean({ name: 'x', market: '1', conditions: [{ field: 'prob', op: '~', a: 1 }] }));
+  assert.throws(() => Al.clean({ name: 'x', market: '1', conditions: [{ field: 'series', op: '>=', a: 2, serie: 'nope' }] }));
+  assert.deepStrictEqual(Al.clean({ name: 'x', market: '1', conditions: [{ field: 'odd', op: 'between', a: 3, b: 2 }] }).conditions[0], { field: 'odd', op: 'between', a: 2, b: 3 });
+});
+t('Algorithmes : ROI, intervalle de confiance et drawdown', () => {
+  near(Al.maxDrawdown([1, -1, -1, 1, 1, -1, -1]), 2); near(Al.maxDrawdown([-1, -1, -1]), 3); near(Al.maxDrawdown([1, 1]), 0);
+  const w = [1, 0, 0, 1, 1, 0, 0].map((x, i) => ({ date: `2026-0${1 + Math.floor(i / 3)}-10`, comp: 'E0', odd: 2, prob: 0.5, win: !!x }));
+  const r = Al.summarizeBets(w);
+  assert.strictEqual(r.n, 7); assert.strictEqual(r.won, 3); near(r.roi, -1 / 7); near(r.profit, -1); near(r.maxDrawdown, 2);
+  assert.ok(r.roiCi[0] < r.roi && r.roi < r.roiCi[1]); near(r.curve[r.curve.length - 1].cum, r.profit);
+  assert.strictEqual(r.byComp.length, 1); assert.strictEqual(r.byComp[0].n, 7); assert.strictEqual(r.byMonth.reduce((s, x) => s + x.n, 0), 7);
+  const noOdds = Al.summarizeBets([{ date: '2026-01-01', comp: 'E0', odd: null, prob: 0.6, win: true }]); assert.strictEqual(noOdds.hasOdds, false); assert.strictEqual(noOdds.roi, undefined);
+});
+t('Algorithmes : règlement du suivi (gagné, perdu, remboursé, en cours)', () => {
+  const E = (matchId, market, date) => ({ matchId, market, date, status: 'pending', odd: 2 });
+  const entries = [E('a', '1', '2026-12-01'), E('b', 'O2.5', '2026-12-01'), E('gone', '1', '2026-11-01'), E('later', '1', '2026-12-04'), E('c', 'HT05', '2026-12-01')];
+  const byId = new Map([['a', { status: 'FINISHED', hg: 2, ag: 0 }], ['b', { status: 'FINISHED', hg: 1, ag: 0 }], ['later', { status: 'SCHEDULED', date: '2026-12-04' }], ['c', { status: 'FINISHED', hg: 1, ag: 0, hthg: 0, htag: 0 }]]);
+  Al.settleEntries(entries, byId, '2026-12-05');
+  assert.deepStrictEqual(entries.map(e => e.status), ['won', 'lost', 'void', 'pending', 'lost']);
+  const st = Al.trackingStats(entries); assert.strictEqual(st.settled, 3); assert.strictEqual(st.won, 1); near(st.roi, (1 - 1 - 1) / 3);
+});
+t('Algorithmes : CRUD, exemples, snapshots sans doublon (répertoire temporaire)', () => {
+  const dir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'df-'));
+  const code = `
+    const assert = require('assert'); const A = require('./lib/algos');
+    let l = A.listAlgos(); assert.strictEqual(l.length, 3); assert.ok(l.every(a => a.active === false && a.example));
+    const a = A.saveAlgo({ name: 'Test', market: 'O2.5', comps: ['E0'], reliable: true, conditions: [{ field: 'prob', op: '>=', a: 0.5 }, { field: 'series', op: '>=', a: 2, serie: 'avec25', side: 'away' }] });
+    assert.strictEqual(a.conditions[1].side, 'away'); assert.strictEqual(A.listAlgos().length, 4);
+    const u = A.saveAlgo({ id: a.id, name: 'Renommé', market: '1', conditions: [] }); assert.strictEqual(u.name, 'Renommé'); assert.strictEqual(A.getAlgo(a.id).market, '1');
+    assert.strictEqual(A.setActive(a.id, true).active, true);
+    const row = { id: 'E0|2627|a|b', comp: 'E0', date: '2026-12-10', home: 'A', away: 'B', odd: 2, prob: 0.5, fair: 2 };
+    assert.strictEqual(A.snapshot(u, [row]), 1); assert.strictEqual(A.snapshot(u, [row]), 0);
+    assert.strictEqual(A.tracking(a.id).entries.length, 1);
+    A.settleAll(new Map([[row.id, { status: 'FINISHED', hg: 1, ag: 0 }]]), '2026-12-11'); assert.strictEqual(A.tracking(a.id).entries[0].status, 'won');
+    A.deleteAlgo(a.id); assert.strictEqual(A.listAlgos().length, 3); assert.strictEqual(A.tracking(a.id).entries.length, 0);
+    assert.throws(() => A.getAlgo(a.id));`;
+  require('child_process').execFileSync(process.execPath, ['-e', code], { cwd: require('path').join(__dirname, '..'), env: { ...process.env, DATA_FOOT_DIR: dir } });
+  require('fs').rmSync(dir, { recursive: true, force: true });
+});
+
+Store.load();
+if (Store.S.matches.length) {
+  t('Données importées : championnats avec résultats et stats', () => {
+    const fin = Store.S.matches.filter(m => m.comp === 'E0' && m.status === 'FINISHED');
+    assert.ok(fin.length > 100); assert.ok(fin.some(m => m.hc != null && m.hy != null && m.odds));
+  });
+  t('Prédictions réelles : probabilités ≈ 1 sur tous les matchs à venir', () => {
+    const ups = Store.S.matches.filter(m => m.status !== 'FINISHED'); let c = 0;
+    for (const m of ups) { const p = Store.predict(m); if (!p) continue; near(p.p1 + p.pX + p.p2, 1); near(p.over25 + p.under25, 1); c++; }
+    console.log(`   ${c}/${ups.length} matchs à venir avec prédiction`);
+    assert.ok(c > 0);
+  });
+  t('Europe sans Elo : estimation par stats nationales, avec avertissement', () => {
+    const m = { comp: 'CL', home: 'Arsenal', away: 'Real Madrid' };
+    const p = Store.predict(m);
+    if (p) { near(p.p1 + p.pX + p.p2, 1); assert.ok(p.warnings.length || Store.S.elo); console.log('   ', p.method, p.p1.toFixed(2), p.pX.toFixed(2), p.p2.toFixed(2)); }
+  });
+  t('Import réel ESPN : EL, ECL, LDC présents, noms unifiés, prédictions cohérentes', () => {
+    for (const c of ['EL', 'ECL', 'CL']) {
+      const fin = Store.S.matches.filter(m => m.comp === c && m.status === 'FINISHED'), up = Store.S.matches.filter(m => m.comp === c && m.status !== 'FINISHED');
+      console.log(`   ${c} : ${fin.length} joués, ${up.length} à venir`);
+      assert.ok(fin.length > 0, c + ' sans résultat'); assert.ok(fin.some(m => m.src === 'espn') || c === 'CL');
+      for (const m of up) { const p = Store.predict(m); if (p) near(p.p1 + p.pX + p.p2, 1); }
+    }
+    const names = new Set(Store.S.matches.flatMap(m => [m.home, m.away]));
+    assert.ok(!names.has('Atalanta BC') && !names.has('Ajax Amsterdam'));
+    assert.ok(Store.S.matches.filter(m => m.comp === 'EL' && m.status !== 'FINISHED').some(m => Store.predict(m)));
+  });
+  t('Mi-temps : données CSV, prédiction cohérente, stats de ligue', () => {
+    const e0 = Store.S.matches.filter(m => m.comp === 'E0' && An.hasHT(m)); assert.ok(e0.length > 100, 'HTHG/HTAG absents');
+    assert.ok(e0.every(m => m.hthg <= m.hg && m.htag <= m.ag));
+    const m = Store.S.matches.find(x => x.comp === 'E0' && x.status !== 'FINISHED') || Store.S.matches.find(x => x.comp === 'E0');
+    const pred = Store.predict(m), h = An.htPredict(pred, 'E0');
+    near(h.p1 + h.pX + h.p2, 1); near(h.over05 + h.under05, 1);
+    assert.ok(h.lambdaH < pred.lambdaH && h.lambdaA < pred.lambdaA);
+    near(h.over05, 1 - Math.exp(-(h.lambdaH + h.lambdaA)), 1e-6);
+    const ls = An.leagueStats('E0', e0[e0.length - 1].season); near(ls.ht.p1 + ls.ht.pX + ls.ht.p2, 1); near(ls.ft.p1 + ls.ft.pX + ls.ft.p2, 1);
+    assert.ok(ls.ft.over15 >= ls.ft.over25 && ls.ht.over05 <= ls.ft.over05);
+    const d = handle('GET', '/api/match', { id: m.id }).json; assert.ok(d.htPred && d.leagueStats && d.rel);
+  });
+  t('Séries : réelles, cohérentes avec les matchs', () => {
+    const r = handle('GET', '/api/series', { comp: 'E0' }).json; assert.ok(r.rows.length >= 15);
+    const row = r.rows[0], list = Store.S.teamFin.get(row.team).filter(x => /^E0$|^E1$|^SP|^I|^D|^F/.test(x.comp));
+    assert.strictEqual(row.sansBtts, An.run(list, x => !(x.hg > 0 && x.ag > 0)));
+    assert.strictEqual(row.victoires > 0 ? list[list.length - 1].home === row.team ? list[list.length - 1].hg > list[list.length - 1].ag : list[list.length - 1].ag > list[list.length - 1].hg : true, true);
+    assert.ok(r.rows.every(x => x.invaincu >= x.victoires));
+  });
+  t('Évènements : probabilités entre 0 et 1, triées, avec effectifs', () => {
+    for (const ev of ['ht05', 'o15', 'o25', 'btts']) {
+      const r = handle('GET', '/api/events', { event: ev, min: '3' }).json;
+      assert.ok(r.rows.length > 0, ev);
+      r.rows.forEach((x, i) => { assert.ok(x.prob >= 0 && x.prob <= 1 && x.nHome >= 3 && x.nAway >= 3); if (i) assert.ok(r.rows[i - 1].prob >= x.prob); if (x.model != null) assert.ok(x.model >= 0 && x.model <= 1); });
+    }
+  });
+  t('Fiabilité : badge selon le nombre de matchs', () => {
+    const r = An.reliability({ home: 'Arsenal', away: 'Chelsea' }); assert.strictEqual(r.ok, r.n >= 10);
+    assert.strictEqual(An.reliability({ home: 'Inconnu A', away: 'Inconnu B' }).ok, false);
+  });
+  t('Profilage de cotes : données réelles cohérentes', () => {
+    const m = Store.S.matches.find(x => x.status !== 'FINISHED' && x.odds && x.odds.h && x.odds.a);
+    const p = OP.profile(m, { tol: 0.1, scope: 'all' });
+    assert.ok(p.n > 0, 'échantillon vide'); near(p.summary.p1 + p.summary.pN + p.summary.p2, 1);
+    for (const k of ['1', 'N', '2']) assert.ok(p.outcomes[k].n === p.n && p.outcomes[k].roiSe >= 0);
+    near(p.outcomes['1'].freq + p.outcomes['N'].freq + p.outcomes['2'].freq, 1);
+    near(p.outcomes['1'].implied + p.outcomes['N'].implied + p.outcomes['2'].implied, 1);
+    assert.ok(p.last.length <= 10 && p.last.every(x => x.id !== m.id));
+    const narrow = OP.profile(m, { tol: 0.04, scope: 'comp' }); assert.ok(narrow.n <= OP.profile(m, { tol: 0.15, scope: 'all' }).n);
+    const api = handle('GET', '/api/oddsprofile', { id: m.id, tol: '0.07', scope: 'comp' }); assert.strictEqual(api.status, 200);
+    assert.strictEqual(handle('GET', '/api/oddsprofile', { id: 'x' }).status, 404);
+    const v = handle('GET', '/api/value', { min: '0.03' }).json; assert.ok(v.rows.every(r => r.hist === null || (r.hist.n > 0 && Number.isFinite(r.hist.roi))));
+    console.log(`   ${m.home}-${m.away} : n=${p.n} (tol 10 %, tous champ.), ROI '1' ${(p.outcomes['1'].roi * 100).toFixed(1)} %`);
+  });
+  t('Algorithmes : ANTI-FUITE - un match passé n\'utilise ni son résultat ni des matchs postérieurs', () => {
+    const all = Store.S.matches, fin = all.filter(m => m.comp === 'E0' && m.status === 'FINISHED' && m.odds && m.season === '2627');
+    const m = fin[Math.floor(fin.length * 0.6)], later = fin.find(x => x.date > new Date(Date.parse(m.date) + 14 * 86400000).toISOString().slice(0, 10));
+    assert.ok(m && later);
+    // Même historique, mais tous les matchs de date >= m.date sont altérés (scores, mi-temps) : les valeurs de m ne doivent pas bouger.
+    const mutated = all.map(x => (x.date >= m.date && x.status === 'FINISHED' ? { ...x, hg: x.hg + 3, ag: x.ag + 1, hthg: x.hthg == null ? null : x.hthg + 1, htag: x.htag } : x));
+    const h1 = new Al.History(all), h2 = new Al.History(mutated);
+    const cs = [['prob', '>=', 0], ['odd', '>=', 0], ['edge', '>=', -9], ['evprob', '>=', 0], ['histroi', '>=', -9], ['histn', '>=', 0], ['ppgGap', '>=', -9], ['rankGap', '>=', -99]]
+      .map(([field, op, a]) => ({ field, op, a })).concat(Object.keys(Al.SERIES).flatMap(serie => ['home', 'away'].map(side => ({ field: 'series', op: '>=', a: 0, serie, side }))));
+    const run = (h, x, mk) => Al.evaluate(h, x, { market: mk, comps: [], reliable: false, conditions: cs }, { date: x.date, asOf: Date.parse(x.date) });
+    let comparedValues = 0, differing = 0;
+    for (const mk of ['1', 'O2.5', 'BTTS', 'HT05', 'U2.5']) {
+      const a = run(h1, m, mk), b = run(h2, m, mk);
+      assert.deepStrictEqual(a.values.map(v => v.value), b.values.map(v => v.value), 'fuite détectée pour ' + mk);
+      assert.strictEqual(a.prob, b.prob); assert.strictEqual(a.reliableN, b.reliableN);
+      comparedValues += a.values.filter(v => v.value != null).length;
+      differing += JSON.stringify(run(h1, later, mk).values.map(v => v.value)) !== JSON.stringify(run(h2, later, mk).values.map(v => v.value)) ? 1 : 0;
+    }
+    assert.ok(comparedValues > 40, 'trop peu de valeurs calculables pour conclure');
+    assert.ok(differing > 0, 'le test est insensible : un match ultérieur devrait changer');
+    // Le jour même n'est pas utilisé non plus (strictement antérieur).
+    assert.ok(h1.team(m.home, m.date).every(x => x.date < m.date));
+  });
+  t('Algorithmes : backtest réel (exemples) cohérent, cache, correspondances à venir', () => {
+    for (const a of Al.examples()) {
+      const r = Al.cachedBacktest(a, Store.S.matches);
+      assert.ok(r.n > 0 && r.n <= r.considered); assert.strictEqual(r.byComp.reduce((s, x) => s + x.n, 0), r.n); assert.strictEqual(r.byMonth.reduce((s, x) => s + x.n, 0), r.n);
+      if (r.hasOdds) { near(r.curve[r.curve.length - 1].cum, r.profit, 1e-6); assert.ok(r.maxDrawdown >= 0 && r.roiCi[0] <= r.roi); }
+      assert.strictEqual(Al.cachedBacktest(a, Store.S.matches), r, 'cache non utilisé');
+      if (a.name.startsWith('Favori')) console.log(`   ${a.name} : ${r.n} paris, ${r.won} gagnés (${(r.hitRate * 100).toFixed(1)} %), ROI ${(r.roi * 100).toFixed(1)} %, IC95 [${(r.roiCi[0] * 100).toFixed(1)} ; ${(r.roiCi[1] * 100).toFixed(1)}] %, drawdown ${r.maxDrawdown.toFixed(1)} u`);
+    }
+    const none = { market: 'O1.5', comps: [], reliable: false, conditions: [{ field: 'odd', op: '>=', a: 1 }] };   // pas de cote CSV +1,5 : jamais de correspondance
+    assert.strictEqual(Al.backtest(none, Store.S.matches).n, 0);
+    const up = Store.S.matches.filter(x => x.status !== 'FINISHED');
+    const rows = Al.matchesFor({ market: '1', comps: [], reliable: false, conditions: [{ field: 'prob', op: '>=', a: 0.3 }] }, Store.S.matches, up);
+    assert.ok(rows.length > 0 && rows.every(r => r.prob >= 0.3 && r.values[0].pass));
+    assert.ok(handle('GET', '/api/algos/meta').json.markets['1']);
+  });
+  t('API : routes principales', () => {
+    for (const r of [['/api/status'], ['/api/matches', { when: 'upcoming' }], ['/api/matches', { when: 'recent', comp: 'E0' }], ['/api/teams', { q: 'arsenal' }], ['/api/value'], ['/api/bets']])
+      assert.strictEqual(handle('GET', r[0], r[1] || {}).status, 200, r[0]);
+    const up = handle('GET', '/api/matches', { when: 'upcoming', odds: '1' }).json.matches[0];
+    const d = handle('GET', '/api/match', { id: up.id }).json; assert.ok(d.pred); near(d.pred.p1 + d.pred.pX + d.pred.p2, 1);
+    assert.strictEqual(handle('GET', '/api/team', { name: up.home }).status, 200);
+  });
+}
+console.log(`\n${n} tests OK`);

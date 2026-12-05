@@ -1,0 +1,15 @@
+{
+  "name": "data-foot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Analyse locale de matchs de foot (Poisson, value bets, suivi de paris). Usage personnel.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "update": "node scripts/update.js",
+    "rebuild": "node scripts/rebuild.js",
+    "test": "node scripts/test.js"
+  },
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED"
+}

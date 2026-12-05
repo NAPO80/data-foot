@@ -1,0 +1,685 @@
+'use strict';
+const $app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pc = (x, d = 0) => (x == null ? '–' : (x * 100).toFixed(d) + ' %');
+const f1 = (x, d = 2) => (x == null ? '–' : Number(x).toFixed(d));
+const money = x => (x == null ? '–' : (x < 0 ? '-' : '') + Math.abs(x).toFixed(2) + ' €');
+const enc = encodeURIComponent;
+// Message temporaire en bas de l'écran (remplace alert(), bloqué dans certains navigateurs).
+const notify = msg => {
+  const t = document.createElement('div');
+  t.textContent = msg;
+  t.setAttribute('role', 'status');
+  t.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#222a36;color:#fff;padding:10px 16px;border-radius:8px;box-shadow:0 4px 16px #0008;z-index:99;max-width:90vw';
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+};
+const dFr = iso =>{ const [y, m, d] = iso.split('-'); return `${d}/${m}/${y.slice(2)}`; };
+const j = async (url, opts) => {
+  const r = await fetch(url, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Erreur ' + r.status);
+  return data;
+};
+const post = (url, body) => j(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+let COMPS = [];
+
+function bar(p1, pX, p2) {
+  return `<div class="bar"><i class="b1" style="width:${p1 * 100}%"></i><i class="bX" style="width:${pX * 100}%"></i><i class="b2" style="width:${p2 * 100}%"></i></div>`;
+}
+const resPill = r => `<span class="pill ${r === 'V' ? 'v' : r === 'D' ? 'd' : 'n'}">${r}</span>`;
+const teamLink = n => `<a href="#/equipe/${enc(n)}">${esc(n)}</a>`;
+
+const relBadge = r => (r ? `<span class="pill ${r.ok ? 'v' : 'warn'}" title="Matchs analysés : ${r.nHome} (domicile), ${r.nAway} (extérieur)">${r.ok ? 'fiable (≥10 matchs)' : 'peu de données'}</span>` : '');
+
+function matchRow(m) {
+  const mid = enc(m.id);
+  const mid2 = m.status === 'FINISHED'
+    ? `<span class="score">${m.hg} - ${m.ag}</span>`
+    : (m.pred ? `<div class="small muted">1 ${pc(m.pred.p1)} · N ${pc(m.pred.pX)} · 2 ${pc(m.pred.p2)}</div>${bar(m.pred.p1, m.pred.pX, m.pred.p2)}` : '<span class="muted small">pas de prédiction</span>');
+  const edge = m.bestEdge != null && m.bestEdge >= 0.05 ? ` <span class="pill v" title="Écart modèle / cote, à prendre avec prudence">marge ${pc(m.bestEdge)}</span>` : '';
+  return `<a class="mrow" href="#/match/${mid}" style="color:inherit;text-decoration:none">
+    <div class="small muted">${dFr(m.date)}${m.time ? '<br>' + esc(m.time) : ''}${m.live ? '<br><b style="color:#e5484d">● en cours</b>' : ''}<br><span data-live="${esc(m.id)}"></span></div>
+    <div><div class="teams">${esc(m.home)} <span class="muted">vs</span> ${esc(m.away)}</div><div class="small muted">${esc(m.compName)}${m.round ? ' · ' + esc(m.round) : ''}${m.hasOdds ? ' · cotes' : ''}${edge} ${m.status === 'FINISHED' ? '' : relBadge(m.rel)}</div><div class="small" data-live-ev="${esc(m.id)}"></div></div>
+    <div>${mid2}</div></a>`;
+}
+
+// ---------- Pages ----------
+async function pageMatchs(p) {
+  const f = { comp: p.get('comp') || '', when: p.get('when') || 'upcoming', q: p.get('q') || '', odds: p.get('odds') || '' };
+  const d = await j(`/api/matches?${new URLSearchParams({ ...f, limit: 150 })}`);
+  const opts = COMPS.map(c => `<option value="${c.code}" ${f.comp === c.code ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  $app.innerHTML = `<h1>Matchs</h1>
+  <div class="filters">
+    <span class="tabs row"><button data-w="upcoming" class="${f.when === 'upcoming' ? 'on' : ''}">À venir</button><button data-w="recent" class="${f.when === 'recent' ? 'on' : ''}">Récents</button></span>
+    <select id="fc"><option value="">Toutes les compétitions</option>${opts}</select>
+    <input id="fq" placeholder="Rechercher une équipe" value="${esc(f.q)}">
+    <label class="small muted"><input type="checkbox" id="fo" ${f.odds ? 'checked' : ''}> avec cotes</label>
+    <span class="muted small">${d.total} match(s)</span>
+  </div>
+  <div class="card" style="padding:0">${d.matches.map(matchRow).join('') || '<p class="muted" style="padding:14px">Aucun match. Lancez une mise à jour dans « Données ».</p>'}</div>`;
+  const go = o => { const n = { ...f, ...o }; location.hash = '#/matchs?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v)); };
+  $app.querySelectorAll('[data-w]').forEach(b => b.onclick = () => go({ when: b.dataset.w }));
+  document.getElementById('fc').onchange = e => go({ comp: e.target.value });
+  document.getElementById('fo').onchange = e => go({ odds: e.target.checked ? '1' : '' });
+  document.getElementById('fq').onkeydown = e => { if (e.key === 'Enter') go({ q: e.target.value }); };
+}
+
+async function pageClassements(p) {
+  const comp = p.get('comp') || 'F1';
+  const d = await j(`/api/standings?${new URLSearchParams({ comp, season: p.get('season') || '' })}`);
+  const opts = COMPS.map(c => `<option value="${c.code}" ${c.code === comp ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const sOpts = d.seasons.map(s => `<option value="${s}" ${s === d.season ? 'selected' : ''}>20${s.slice(0, 2)}-${s.slice(2)}</option>`).join('');
+  // Coupes d'Europe (phase de ligue) : 1-8 qualifiés pour les 8es, 9-24 barrages, 25+ éliminés.
+  const zone = r => !d.cup || !r.p ? '' : r.rank <= 8 ? '#30a46c' : r.rank <= 24 ? '#f5a524' : '#e5484d';
+  const sign = n => (n > 0 ? '+' + n : n);
+  const rows = d.table.map(r => `<tr>
+    <td class="n" style="border-left:3px solid ${zone(r) || 'transparent'}">${r.rank}</td><td>${teamLink(r.team)}</td>
+    <td class="n">${r.p}</td><td class="n">${r.w}</td><td class="n">${r.d}</td><td class="n">${r.l}</td>
+    <td class="n">${r.gf}</td><td class="n">${r.ga}</td><td class="n">${sign(r.gd)}</td><td class="n"><b>${r.pts}</b></td>
+    <td class="small muted n">${r.hw}-${r.hd}-${r.hl}</td><td class="small muted n">${r.aw}-${r.ad}-${r.al}</td>
+    <td><span class="row" style="gap:2px">${r.form.map(resPill).join('')}</span></td></tr>`).join('');
+  $app.innerHTML = `<h1>Classements</h1>
+  <div class="filters"><select id="sc">${opts}</select><select id="ss">${sOpts}</select><span class="muted small">${d.played} match(s) joué(s)${d.cup ? ' · phase de ligue' : ''}</span></div>
+  <div class="card" style="padding:0;overflow-x:auto"><table><thead><tr>
+    <th>#</th><th>Équipe</th><th class="n">J</th><th class="n">G</th><th class="n">N</th><th class="n">P</th><th class="n">BP</th><th class="n">BC</th><th class="n">Diff</th><th class="n">Pts</th><th class="n" title="Victoires-nuls-défaites à domicile">Dom.</th><th class="n" title="Victoires-nuls-défaites à l'extérieur">Ext.</th><th>Forme</th>
+  </tr></thead><tbody>${rows || '<tr><td colspan="13" class="muted">Aucun match joué.</td></tr>'}</tbody></table></div>
+  <p class="small muted">Calculé à partir des résultats chargés (3 pts la victoire). Départage : points, différence de buts, buts marqués. Les retraits de points sur décision administrative ne sont pas pris en compte.${d.cup ? ' Couleurs : vert = 8es de finale directs, orange = barrages, rouge = éliminé.' : ''}</p>`;
+  const go = o => { location.hash = '#/classements?' + new URLSearchParams({ comp, ...o }); };
+  document.getElementById('sc').onchange = e => go({ comp: e.target.value });
+  document.getElementById('ss').onchange = e => go({ season: e.target.value });
+}
+
+async function pageButeurs(p) {
+  const f = { comp: p.get('comp') || '', sort: p.get('sort') || 'goals', q: p.get('q') || '', min: p.get('min') || '' };
+  const d = await j(`/api/scorers?${new URLSearchParams({ ...f, limit: 150 })}`);
+  const leagues = COMPS.filter(c => c.league);
+  const SORTS = { goals: 'Buts', prob: 'Proba buteur (prochain match)', anytime: '% de matchs avec but', gpm: 'Buts par match', form: 'Forme (5 derniers)', first: 'Premier buteur', pens: 'Penalties', assists: 'Passes décisives' };
+  const formCell = l => l.map(n => `<span class="pill ${n ? 'v' : 'n'}" title="${n ? n + ' but(s)' : 'pas de but'}">${n ? (n > 1 ? n : '⚽') : '·'}</span>`).join('');
+  const nextCell = x => !x.next ? '<span class="muted">–</span>'
+    : `<a href="#/match/${enc(x.next.id)}">${x.next.home ? 'vs' : '@'} ${esc(x.next.opp)}</a><br><span class="muted">${dFr(x.next.date)} ${esc(x.next.time || '')}</span>`;
+  const rows = d.players.map((x, i) => `<tr>
+    <td class="n muted">${i + 1}</td>
+    <td style="white-space:nowrap"><b>${esc(x.name)}</b><br><span class="small muted">${teamLink(x.team)}${f.comp ? '' : ' · ' + esc(x.compName)}</span></td>
+    <td class="n">${x.apps ?? '–'}</td><td class="n"><b>${x.goals}</b></td><td class="n">${x.pens || 0}</td><td class="n">${x.assists ?? '–'}</td>
+    <td class="n">${x.gpm != null ? f1(x.gpm) : '–'}</td><td class="n">${x.anytime != null ? pc(x.anytime) : '–'}</td>
+    <td class="n">${x.first}</td><td class="n">${x.braces}</td>
+    <td class="n small">${x.home} / ${x.away}</td><td class="n small">${x.h1} / ${x.h2}</td>
+    <td><span style="display:inline-flex;gap:2px;flex-wrap:nowrap;white-space:nowrap">${formCell(x.last5)}</span></td>
+    <td class="small" style="white-space:nowrap">${nextCell(x)}</td>
+    <td class="n">${x.next && x.next.prob != null ? `<b>${pc(x.next.prob)}</b>` : '–'}</td>
+    <td class="n">${x.next && x.next.fair ? f1(x.next.fair) : '–'}</td></tr>`).join('');
+  $app.innerHTML = `<h1>Buteurs</h1>
+  <div class="filters">
+    <select id="bc"><option value="">Tous les championnats</option>${leagues.map(c => `<option value="${c.code}" ${c.code === f.comp ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <select id="bs">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === d.sort ? 'selected' : ''}>Trier : ${v}</option>`).join('')}</select>
+    <select id="bm">${['', '3', '5', '8'].map(v => `<option value="${v}" ${v === f.min ? 'selected' : ''}>${v ? 'Min. ' + v + ' matchs' : 'Tous les joueurs'}</option>`).join('')}</select>
+    <input id="bq" placeholder="Joueur ou équipe" value="${esc(f.q)}">
+    <span class="muted small">${d.total} joueur(s)</span>
+  </div>
+  ${d.total ? '' : '<div class="note">Aucune donnée buteurs. Lancez « Mettre à jour » dans la page Données.</div>'}
+  <div class="card" style="padding:0;overflow-x:auto"><table><thead><tr>
+    <th>#</th><th>Joueur</th><th class="n" title="Matchs joués">MJ</th><th class="n">Buts</th><th class="n" title="Penalties marqués">Pen.</th><th class="n" title="Passes décisives">PD</th>
+    <th class="n" title="Buts par match joué">B/M</th><th class="n" title="Part des matchs joués où il a marqué au moins un but">% marque</th>
+    <th class="n" title="Nombre de fois où il a marqué le premier but du match">1er but.</th><th class="n" title="Matchs avec 2 buts ou plus">Doublés</th>
+    <th class="n" title="Buts à domicile / à l'extérieur">Dom/Ext</th><th class="n" title="Buts en 1re / 2e mi-temps">1MT/2MT</th>
+    <th title="Ses buts lors des 5 derniers matchs de son équipe (du plus ancien au plus récent)">Forme</th><th>Prochain match</th>
+    <th class="n" title="Probabilité estimée qu'il marque au prochain match">Proba</th><th class="n" title="Cote juste = 1 / proba (sans marge bookmaker)">Cote juste</th>
+  </tr></thead><tbody>${rows}</tbody></table></div>
+  <p class="small muted">Source : ESPN (API publique non officielle). Buts, matchs et passes : classement officiel ESPN de la ligue (top 50 buteurs et passeurs). Penalties, premier buteur, doublés, domicile/extérieur, mi-temps et forme : calculés à partir des feuilles de match ESPN chargées.
+  Proba : buts par match du joueur ajustés selon la défense de l'adversaire (buts encaissés par match vs moyenne de la ligue), en supposant qu'il joue autant que d'habitude. Vérifiez les compos avant de parier. Outil d'analyse, aucun gain garanti.</p>`;
+  const go = o => { location.hash = '#/buteurs?' + new URLSearchParams(Object.entries({ ...f, ...o }).filter(([, v]) => v)); };
+  document.getElementById('bc').onchange = e => go({ comp: e.target.value });
+  document.getElementById('bs').onchange = e => go({ sort: e.target.value });
+  document.getElementById('bm').onchange = e => go({ min: e.target.value });
+  document.getElementById('bq').onkeydown = e => { if (e.key === 'Enter') go({ q: e.target.value }); };
+}
+
+async function pageEquipes(p) {
+  const comp = p.get('comp') || '', q = p.get('q') || '';
+  const d = await j(`/api/teams?${new URLSearchParams({ comp, q })}`);
+  const opts = COMPS.map(c => `<option value="${c.code}" ${comp === c.code ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  $app.innerHTML = `<h1>Équipes</h1><div class="filters"><select id="fc"><option value="">Toutes</option>${opts}</select><input id="fq" placeholder="Rechercher" value="${esc(q)}"></div>
+  <div class="grid g4">${d.teams.map(t => `<a class="card" href="#/equipe/${enc(t.name)}" style="margin:0"><b>${esc(t.name)}</b><div class="small muted">${esc((COMPS.find(c => c.code === t.comp) || {}).name || 'Coupes d\'Europe')} · ${t.n} matchs</div></a>`).join('')}</div>`;
+  const go = o => { const n = { comp, q, ...o }; location.hash = '#/equipes?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v)); };
+  document.getElementById('fc').onchange = e => go({ comp: e.target.value });
+  document.getElementById('fq').onkeydown = e => { if (e.key === 'Enter') go({ q: e.target.value }); };
+}
+
+function statTable(rows, cols) {
+  return `<div class="scroll"><table><thead><tr><th></th>${cols.map(c => `<th class="n">${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr><td>${r[0]}</td>${r.slice(1).map(x => `<td class="n">${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+const sRow = (label, s) => [label, s.n, `${s.v}-${s.nul}-${s.d}`, f1(s.gf), f1(s.ga), pc(s.over25), pc(s.btts), f1(s.cornersFor, 1), f1(s.cornersAgainst, 1), f1(s.yellow, 1), f1(s.red, 2)];
+const S_COLS = ['M', 'V-N-D', 'Buts +', 'Buts -', 'Over 2,5', 'BTTS', 'Corners +', 'Corners -', 'Jaunes', 'Rouges'];
+
+async function pageEquipe(name, p) {
+  const scope = p.get('scope') || 'all';
+  const d = await j(`/api/team?name=${enc(name)}&scope=${scope}`);
+  const s = d.stats;
+  $app.innerHTML = `<h1>${esc(d.name)} <span class="pill">${esc(d.compName || 'Coupes d\'Europe')}</span></h1>
+  <div class="row" style="margin-bottom:12px"><span class="tabs row"><button class="${scope === 'all' ? 'on' : ''}" data-s="all">2 saisons</button><button class="${scope === 'cur' ? 'on' : ''}" data-s="cur">Saison en cours</button></span></div>
+  <div class="grid g4">
+    <div class="card kpi">${d.elo.clubelo != null ? Math.round(d.elo.clubelo) : '–'}<small>Elo ClubElo${d.elo.clubelo == null ? ' (indisponible)' : ''}</small></div>
+    <div class="card kpi">${d.elo.internal ?? '–'}<small>Elo interne (comparable dans la même ligue seulement)</small></div>
+    <div class="card kpi">${f1(s.all.gf)} / ${f1(s.all.ga)}<small>Buts marqués / encaissés par match</small></div>
+    <div class="card kpi">${pc(s.all.over25)} · ${pc(s.all.btts)}<small>Over 2,5 · BTTS</small></div>
+  </div>
+  <h2>Forme (5 derniers)</h2>
+  <div class="card row">${s.form.map(v => `${resPill(v.res)} <span class="small">${esc(v.opp)} (${v.home ? 'D' : 'E'}) ${v.gf}-${v.ga}</span>`).join('&nbsp;&nbsp;') || '<span class="muted">Aucun match</span>'}</div>
+  <h2>Statistiques</h2>
+  <div class="card">${statTable([sRow('Tous', s.all), sRow('Domicile', s.home), sRow('Extérieur', s.away)], S_COLS)}
+  <p class="small muted">Corners et cartons : moyennes par match sur les matchs où la donnée existe (championnats uniquement).</p></div>
+  <h2>Prochains matchs</h2><div class="card" style="padding:0">${d.upcoming.map(matchRow).join('') || '<p class="muted" style="padding:14px">Aucun match à venir connu.</p>'}</div>
+  <h2>10 derniers matchs</h2>
+  <div class="card scroll"><table><tbody>${s.last.map(v => `<tr><td class="small muted">${dFr(v.date)}</td><td>${resPill(v.res)}</td><td>${v.home ? 'vs' : '@'} ${teamLink(v.opp)}</td><td class="n">${v.gf} - ${v.ga}</td><td class="small muted">${esc(v.comp)}</td></tr>`).join('')}</tbody></table></div>`;
+  $app.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { location.hash = `#/equipe/${enc(name)}?scope=${b.dataset.s}`; });
+}
+
+function oddsCell(o) { return o ? f1(o) : '–'; }
+
+async function pageMatch(id) {
+  const d = await j(`/api/match?id=${enc(id)}`);
+  const m = d.match, p = d.pred;
+  const hs = d.homeStats, as = d.awayStats;
+  let predHtml = '<div class="note">Données insuffisantes pour produire une prédiction.</div>';
+  if (p) {
+    const fair = k => f1(p.fair[k]);
+    predHtml = `<div class="grid g3">
+      <div class="card"><b>1N2</b><div style="margin:8px 0">${bar(p.p1, p.pX, p.p2)}</div>
+        <table><tbody><tr><td>${esc(m.home)} (1)</td><td class="n">${pc(p.p1, 1)}</td><td class="n muted">cote juste ${fair('1')}</td></tr>
+        <tr><td>Nul (N)</td><td class="n">${pc(p.pX, 1)}</td><td class="n muted">${fair('N')}</td></tr>
+        <tr><td>${esc(m.away)} (2)</td><td class="n">${pc(p.p2, 1)}</td><td class="n muted">${fair('2')}</td></tr></tbody></table></div>
+      <div class="card"><b>Buts</b><table><tbody>
+        <tr><td>Plus de 2,5</td><td class="n">${pc(p.over25, 1)}</td><td class="n muted">${fair('O2.5')}</td></tr>
+        <tr><td>Moins de 2,5</td><td class="n">${pc(p.under25, 1)}</td><td class="n muted">${fair('U2.5')}</td></tr>
+        <tr><td>Les deux marquent</td><td class="n">${pc(p.btts, 1)}</td><td class="n muted">${fair('BTTS')}</td></tr>
+        <tr><td>Une équipe ne marque pas</td><td class="n">${pc(p.bttsNo, 1)}</td><td class="n muted">${fair('NoBTTS')}</td></tr></tbody></table>
+        <p class="small muted">Buts attendus : ${f1(p.lambdaH)} - ${f1(p.lambdaA)}</p></div>
+      <div class="card"><b>Scores les plus probables</b><table><tbody>${p.topScores.map((s, i) => `<tr><td>${i === 0 ? '<b>' + s.score + '</b>' : s.score}</td><td class="n">${pc(s.p, 1)}</td><td class="n muted">${f1(1 / s.p, 1)}</td></tr>`).join('')}</tbody></table></div>
+    </div><p class="small muted">Méthode : ${esc(p.method)}. « Cote juste » = 1 / probabilité du modèle (sans marge de bookmaker).</p>
+    ${p.warnings.map(w => `<div class="note">${esc(w)}</div>`).join('')}`;
+  }
+  let valueHtml = '';
+  if (d.value.length) {
+    const best = Object.fromEntries(d.valueBest.map(v => [v.market, v]));
+    valueHtml = `<h2>Cotes et marges (value bets)</h2><div class="card scroll"><table><thead><tr><th>Marché</th><th class="n">Proba modèle</th><th class="n">Cote (moy.)</th><th class="n">Proba implicite</th><th class="n">Marge</th><th class="n">Meilleure cote</th><th></th></tr></thead><tbody>
+    ${d.value.map(v => `<tr><td>${esc(v.label)}</td><td class="n">${pc(v.p, 1)}</td><td class="n">${f1(v.odd)}</td><td class="n">${pc(v.implied, 1)}</td><td class="n ${v.edge >= 0.05 ? 'pos' : v.edge < 0 ? 'neg' : ''}">${v.edge >= 0 ? '+' : ''}${pc(v.edge, 1)}</td><td class="n">${best[v.market] ? f1(best[v.market].odd) : '–'}</td>
+      <td><button class="sm" data-add="${esc(v.market)}" data-odd="${v.odd}">+ pari</button></td></tr>`).join('')}</tbody></table>
+    <p class="small muted">Une marge positive signifie seulement que le modèle estime une probabilité supérieure à celle des cotes. Le modèle est simple et peut se tromper : outil d'analyse, aucun gain garanti.</p></div>`;
+  } else if (m.status !== 'FINISHED') valueHtml = '<p class="small muted">Pas de cotes disponibles pour ce match (football-data.co.uk ne publie les cotes que pour la semaine à venir des grands championnats).</p>';
+
+  let htHtml = '';
+  const h = d.htPred;
+  if (h) {
+    const hf = k => f1(h.fair[k]);
+    htHtml = `<h2>Mi-temps</h2><div class="grid g3">
+      <div class="card"><b>1N2 à la mi-temps</b><div style="margin:8px 0">${bar(h.p1, h.pX, h.p2)}</div>
+        <table><tbody><tr><td>${esc(m.home)} (1)</td><td class="n">${pc(h.p1, 1)}</td><td class="n muted">${hf('1')}</td></tr>
+        <tr><td>Nul (N)</td><td class="n">${pc(h.pX, 1)}</td><td class="n muted">${hf('N')}</td></tr>
+        <tr><td>${esc(m.away)} (2)</td><td class="n">${pc(h.p2, 1)}</td><td class="n muted">${hf('2')}</td></tr></tbody></table></div>
+      <div class="card"><b>Buts à la mi-temps</b><table><tbody>
+        <tr><td>Plus de 0,5 but MT</td><td class="n">${pc(h.over05, 1)}</td><td class="n muted">${hf('O0.5')}</td></tr>
+        <tr><td>Aucun but MT</td><td class="n">${pc(h.under05, 1)}</td><td class="n muted">${hf('U0.5')}</td></tr>
+        <tr><td>Plus de 1,5 but MT</td><td class="n">${pc(h.over15, 1)}</td><td class="n muted">${f1(1 / h.over15)}</td></tr></tbody></table></div>
+      <div class="card"><b>Buts attendus MT</b><div class="kpi">${f1(h.lambdaH)} - ${f1(h.lambdaA)}<small>${esc(m.home)} - ${esc(m.away)}</small></div></div></div>
+    <p class="small muted">Méthode : buts attendus MT = buts attendus du match x part des buts marqués en 1re mi-temps (domicile ${pc(h.shareH, 1)}, extérieur ${pc(h.shareA, 1)}), mesurée sur ${h.n} matchs ${h.scope === 'comp' ? 'de la compétition' : 'de toutes les compétitions (pas assez de données MT dans celle-ci)'}, puis loi de Poisson. Cotes justes = 1 / probabilité.</p>`;
+  }
+  const ls = d.leagueStats;
+  const lsHtml = ls && ls.n ? `<h2>Statistiques de la compétition (saison ${esc(ls.season)}, ${ls.n} matchs)</h2><div class="card scroll"><table><thead><tr><th></th><th class="n">+0,5 but</th><th class="n">+1,5</th><th class="n">+2,5</th><th class="n">BTTS</th><th class="n">Buts / match</th><th class="n">1</th><th class="n">N</th><th class="n">2</th></tr></thead><tbody>
+    <tr><td>Mi-temps ${ls.ht ? '(' + ls.nHT + ' matchs)' : ''}</td>${ls.ht ? `<td class="n">${pc(ls.ht.over05)}</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">${f1(ls.ht.avgGoals)}</td><td class="n">${pc(ls.ht.p1)}</td><td class="n">${pc(ls.ht.pX)}</td><td class="n">${pc(ls.ht.p2)}</td>` : '<td colspan="8" class="muted">pas de données mi-temps pour cette compétition</td>'}</tr>
+    <tr><td>Match</td><td class="n">${pc(ls.ft.over05)}</td><td class="n">${pc(ls.ft.over15)}</td><td class="n">${pc(ls.ft.over25)}</td><td class="n">${pc(ls.ft.btts)}</td><td class="n">${f1(ls.ft.avgGoals)}</td><td class="n">${pc(ls.ft.p1)}</td><td class="n">${pc(ls.ft.pX)}</td><td class="n">${pc(ls.ft.p2)}</td></tr></tbody></table></div>` : '';
+
+  const cmp = (label, a, b, fmt = f1) => `<tr><td class="n">${fmt(a)}</td><td style="text-align:center" class="muted">${label}</td><td class="n">${fmt(b)}</td></tr>`;
+  const hh = hs.home, aa = as.away;
+  const eh = d.elo.home, ea = d.elo.away;
+  $app.innerHTML = `<h1>${teamLink(m.home)} <span class="muted">vs</span> ${teamLink(m.away)}</h1>
+  <p class="muted">${esc(m.compName)}${d.round ? ' · ' + esc(d.round) : ''} · ${dFr(m.date)} ${esc(m.time || '')} ${m.status === 'FINISHED' ? '' : relBadge(d.rel)} ${m.status === 'FINISHED' ? `· <b class="score">Résultat : ${m.hg} - ${m.ag}</b>` : `<span data-live="${esc(m.id)}" data-big="1"></span>`}</p>
+  ${m.status === 'FINISHED' ? '' : `<div data-live-ev="${esc(m.id)}" data-big="1" data-home="${esc(m.home)}" data-away="${esc(m.away)}"></div>`}
+  <div id="lineups" data-id="${esc(m.id)}"></div>
+  ${predHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile"></div>' : ''}${lsHtml}
+  <h2>Comparaison des équipes</h2>
+  <div class="card scroll"><table><thead><tr><th class="n">${esc(m.home)} (domicile)</th><th></th><th class="n">${esc(m.away)} (extérieur)</th></tr></thead><tbody>
+    ${cmp('Elo ClubElo', eh.clubelo, ea.clubelo, x => (x == null ? '–' : Math.round(x)))}
+    ${cmp('Elo interne', eh.internal, ea.internal, x => x ?? '–')}
+    ${cmp('Matchs (dom./ext.)', hh.n, aa.n, x => x)}
+    ${cmp('Buts marqués / match', hh.gf, aa.gf)}${cmp('Buts encaissés / match', hh.ga, aa.ga)}
+    ${cmp('Over 2,5', hh.over25, aa.over25, pc)}${cmp('BTTS', hh.btts, aa.btts, pc)}
+    ${cmp('Corners pour', hh.cornersFor, aa.cornersFor, x => f1(x, 1))}${cmp('Corners contre', hh.cornersAgainst, aa.cornersAgainst, x => f1(x, 1))}
+    ${cmp('Cartons jaunes', hh.yellow, aa.yellow, x => f1(x, 1))}
+    </tbody></table>
+    <p class="small muted">Estimation : ${d.expected.corners != null ? f1(d.expected.corners, 1) + ' corners' : '– corners'}, ${d.expected.yellow != null ? f1(d.expected.yellow, 1) + ' cartons jaunes' : '– cartons'} au total (moyennes simples, indicatif).</p></div>
+  <div class="grid g2"><div class="card"><b>Forme ${esc(m.home)}</b><div class="row" style="margin-top:6px">${hs.form.map(v => resPill(v.res)).join('')}</div></div>
+  <div class="card"><b>Forme ${esc(m.away)}</b><div class="row" style="margin-top:6px">${as.form.map(v => resPill(v.res)).join('')}</div></div></div>
+  <h2>Face-à-face</h2>
+  <div class="card">${d.h2h.length ? `<p class="small muted">${d.h2hSummary.n} match(s) dans les données chargées (2 saisons environ) : ${esc(m.home)} ${d.h2hSummary.home} V · ${d.h2hSummary.draw} N · ${esc(m.away)} ${d.h2hSummary.away} V</p><table><tbody>${d.h2h.map(x => `<tr><td class="small muted">${dFr(x.date)}</td><td>${esc(x.home)}</td><td class="n"><b>${x.hg} - ${x.ag}</b></td><td>${esc(x.away)}</td><td class="small muted">${esc(x.comp)}</td></tr>`).join('')}</tbody></table>` : '<span class="muted">Aucun face-à-face dans les données chargées.</span>'}</div>`;
+  loadLineups(m.id);
+  if (d.odds) loadOddsProfile(m, { tol: '0.07', scope: 'comp' });
+  $app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
+    // Saisie de la mise directement dans la ligne (prompt() est bloqué dans certains navigateurs).
+    const box = document.createElement('span');
+    box.className = 'row';
+    box.style.gap = '4px';
+    box.innerHTML = `<input type="number" min="0.01" step="0.01" value="10" style="width:70px" aria-label="Mise en euros"> € <button type="button">OK</button><button type="button">✕</button>`;
+    const [inp, okB, noB] = box.querySelectorAll('input,button');
+    b.replaceWith(box);
+    inp.focus(); inp.select();
+    noB.onclick = () => box.replaceWith(b);
+    const send = () => {
+      const stake = +inp.value;
+      if (!(stake > 0)) return notify('Mise invalide');
+      okB.disabled = true;
+      post('/api/bets', { label: `${m.home} - ${m.away}`, market: b.dataset.add, odd: +b.dataset.odd, stake, date: m.date, matchId: m.id })
+        .then(() => { box.textContent = `ajouté (${stake} €)`; notify('Pari ajouté'); })
+        .catch(e => { okB.disabled = false; notify(e.message); });
+    };
+    okB.onclick = send;
+    inp.onkeydown = e => { if (e.key === 'Enter') send(); if (e.key === 'Escape') noB.onclick(); };
+  });
+}
+
+// ---------- Profilage de cotes (page match) ----------
+async function loadOddsProfile(m, opt) {
+  const box = document.getElementById('oddsprofile');
+  if (!box) return;
+  let o;
+  try { o = await j(`/api/oddsprofile?id=${enc(m.id)}&tol=${opt.tol}&scope=${opt.scope}`); } catch (e) { box.innerHTML = ''; return; }
+  const sm = o.summary, lv = { faible: 'warn', moyen: '', bon: 'v' }[o.level];
+  const names = { '1': esc(m.home) + ' (1)', N: 'Nul (N)', '2': esc(m.away) + ' (2)', 'O2.5': 'Plus de 2,5', 'U2.5': 'Moins de 2,5' };
+  const rows = ['1', 'N', '2', 'O2.5', 'U2.5'].map(k => {
+    const x = o.outcomes[k];
+    if (!x) return `<tr><td>${names[k]}</td><td colspan="5" class="muted">cotes +/-2,5 indisponibles</td></tr>`;
+    const ci = x.roiCi ? `<div class="small muted">IC 95 % : ${pc(x.roiCi[0])} à ${pc(x.roiCi[1])}</div>` : '';
+    return `<tr><td>${names[k]}</td><td class="n">${pc(x.implied, 1)}</td><td class="n">${pc(x.freq, 1)}<div class="small muted">± ${pc(1.96 * x.freqSe, 1)}</div></td><td class="n ${x.gap >= 0 ? 'pos' : 'neg'}">${x.gap >= 0 ? '+' : ''}${pc(x.gap, 1)}</td><td class="n ${x.roi >= 0 ? 'pos' : 'neg'}">${x.roi >= 0 ? '+' : ''}${pc(x.roi, 1)}${ci}</td><td class="n">${x.n}</td></tr>`;
+  }).join('');
+  const sel = (id, vals, cur) => `<select id="${id}">${vals.map(v => `<option value="${v[0]}" ${String(v[0]) === String(cur) ? 'selected' : ''}>${v[1]}</option>`).join('')}</select>`;
+  box.innerHTML = `<h2>Profilage de cotes</h2><div class="card">
+    <div class="row" style="margin-bottom:8px"><span class="small muted">Matchs passés dont les cotes dom. et ext. sont à</span>
+      ${sel('op-tol', [['0.04', '±4 %'], ['0.07', '±7 %'], ['0.10', '±10 %'], ['0.15', '±15 %']], opt.tol)}
+      ${sel('op-scope', [['comp', 'même championnat'], ['all', 'tous les championnats']], opt.scope)}
+      <span class="pill ${lv}">${o.n} match(s) : fiabilité ${o.level}</span></div>
+    <p class="small muted">Cotes du match : ${f1(o.target.h)} / ${f1(o.target.d)} / ${f1(o.target.a)}.</p>
+    ${o.widen ? `<div class="note">Moins de ${o.minSample} matchs comparables dans ce championnat. Élargir à tous les championnats donnerait ${o.widen.n} match(s) (le comportement des cotes peut différer d'une ligue à l'autre). <button class="sm" id="op-widen">Élargir</button></div>` : ''}
+    ${o.n ? `<p class="small">Sur ces ${o.n} matchs : 1 ${pc(sm.p1)} · N ${pc(sm.pN)} · 2 ${pc(sm.p2)} | +1,5 ${pc(sm.over15)} · +2,5 ${pc(sm.over25)} · BTTS ${pc(sm.btts)} | ${f1(sm.avgGoals)} buts/match${sm.nHT ? ` | MT (${sm.nHT} matchs) : +0,5 ${pc(sm.ht05)} · 1 ${pc(sm.ht1)} · N ${pc(sm.htN)} · 2 ${pc(sm.ht2)}` : ''}</p>
+    <div class="scroll"><table><thead><tr><th>Issue</th><th class="n">Proba implicite (sans marge)</th><th class="n">Fréquence réelle</th><th class="n">Écart</th><th class="n">ROI historique</th><th class="n">n</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="small muted">ROI historique = profit moyen par unité misée à chaque match de l'échantillon, à la cote moyenne de ce match. Un échantillon réduit donne un intervalle très large. Un ROI passé positif ne garantit rien pour le prochain match : outil d'analyse, aucun gain garanti.</p>
+    <details><summary class="small">10 derniers matchs comparables</summary><div class="scroll"><table><thead><tr><th>Date</th><th>Match</th><th class="n">Cotes 1 / N / 2</th><th class="n">Score (MT)</th></tr></thead><tbody>${o.last.map(x => `<tr><td class="small muted">${dFr(x.date)}</td><td><a href="#/match/${enc(x.id)}">${esc(x.home)} - ${esc(x.away)}</a> <span class="small muted">${esc(x.comp)}</span></td><td class="n">${f1(x.odds.h)} / ${f1(x.odds.d)} / ${f1(x.odds.a)}</td><td class="n">${x.hg} - ${x.ag}${x.hthg != null ? ` <span class="muted">(${x.hthg}-${x.htag})</span>` : ''}</td></tr>`).join('')}</tbody></table></div></details>` : '<p class="muted">Aucun match comparable à cette tolérance.</p>'}</div>`;
+  const again = o2 => loadOddsProfile(m, { ...opt, ...o2 });
+  document.getElementById('op-tol').onchange = e => again({ tol: e.target.value });
+  document.getElementById('op-scope').onchange = e => again({ scope: e.target.value });
+  const w = document.getElementById('op-widen'); if (w) w.onclick = () => again({ scope: 'all' });
+}
+
+async function pageValue(p) {
+  const min = p.get('min') || '0.05';
+  const d = await j(`/api/value?min=${min}`);
+  $app.innerHTML = `<h1>Value bets</h1>
+  <div class="note">Écart entre la probabilité du modèle et la cote moyenne du marché. Ce n'est pas un gain garanti : un écart peut simplement venir d'une erreur du modèle (blessures, compositions, etc. ne sont pas pris en compte). Outil d'analyse uniquement.</div>
+  <div class="filters"><label class="small muted">Marge minimale</label><select id="mn">${['0.03', '0.05', '0.10', '0.15'].map(v => `<option value="${v}" ${v === min ? 'selected' : ''}>${v * 100} %</option>`).join('')}</select><span class="muted small">${d.total} résultat(s)</span></div>
+  <div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th>Marché</th><th class="n">Proba modèle</th><th class="n">Cote</th><th class="n">Cote juste</th><th class="n">Marge</th><th class="n" title="Profit moyen par unité misée sur des matchs passés aux cotes similaires (même championnat, ±7 %)">ROI historique (cotes similaires)</th></tr></thead><tbody>
+  ${d.rows.map(r => `<tr><td class="small muted">${dFr(r.date)}</td><td><a href="#/match/${enc(r.id)}">${esc(r.home)} - ${esc(r.away)}</a><div class="small muted">${esc(r.compName)}</div></td><td>${esc(r.label)}</td><td class="n">${pc(r.p, 1)}</td><td class="n">${f1(r.odd)}</td><td class="n">${f1(r.fair)}</td><td class="n pos">+${pc(r.edge, 1)}</td><td class="n">${r.hist ? `<span class="${r.hist.roi >= 0 ? 'pos' : 'neg'}">${r.hist.roi >= 0 ? '+' : ''}${pc(r.hist.roi, 1)}</span><div class="small muted">n = ${r.hist.n}${r.hist.n < 30 ? ' (faible)' : ''}</div>` : '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Aucun écart à ce seuil (ou pas de cotes : mettez à jour les données).</td></tr>'}</tbody></table></div>`;
+  document.getElementById('mn').onchange = e => { location.hash = '#/value?min=' + e.target.value; };
+}
+
+const MARKETS = [['1', 'Victoire domicile (1)'], ['N', 'Nul (N)'], ['2', 'Victoire extérieur (2)'], ['O2.5', 'Plus de 2,5'], ['U2.5', 'Moins de 2,5'], ['BTTS', 'Les deux marquent'], ['NoBTTS', 'Une équipe ne marque pas'], ['Autre', 'Autre']];
+async function pageParis() {
+  const d = await j('/api/bets');
+  const s = d.stats, sel = d.bankrolls.find(b => b.id === d.selected);
+  const stLabel = { pending: 'En cours', won: 'Gagné', lost: 'Perdu', void: 'Remboursé' };
+  $app.innerHTML = `<h1>Mes paris</h1>
+  <div class="row" style="margin-bottom:10px">${d.bankrolls.map(b => `<button class="${b.id === d.active ? 'primary' : ''}" data-act="${esc(b.id)}" title="Choisir comme bankroll active">${esc(b.name)} · ${money(b.stats.bankroll)}</button>`).join('')}
+    <button class="sm" id="bk-new">+ Nouvelle</button><button class="sm" id="bk-ren">Renommer</button><button class="sm" id="bk-del" ${d.bankrolls.length < 2 ? 'disabled' : ''}>Supprimer</button></div>
+  <div id="bk-panel"></div>
+  <p class="small muted">Bankroll active : <b>${esc(sel.name)}</b> (les nouveaux paris, y compris depuis la page d'un match, y sont ajoutés).</p>
+  <div class="grid g4">
+    <div class="card kpi">${money(s.bankroll)}<small>Bankroll (départ ${money(s.bankroll0)})</small></div>
+    <div class="card kpi ${s.profit >= 0 ? 'pos' : 'neg'}">${money(s.profit)}<small>Profit / perte</small></div>
+    <div class="card kpi">${s.roi == null ? '–' : pc(s.roi, 1)}<small>ROI (sur paris terminés)</small></div>
+    <div class="card kpi">${s.hitRate == null ? '–' : pc(s.hitRate)}<small>Taux de réussite (${s.won}/${s.settled})</small></div>
+  </div>
+  <h2>Ajouter un pari</h2>
+  <form id="bf" class="card row">
+    <input name="label" placeholder="Match (ex. Arsenal - Chelsea)" required maxlength="120" style="flex:2;min-width:180px">
+    <select name="market">${MARKETS.map(m => `<option value="${m[0]}">${m[1]}</option>`).join('')}</select>
+    <input name="odd" type="number" step="0.01" min="1.01" placeholder="Cote" required style="width:90px">
+    <input name="stake" type="number" step="0.01" min="0.01" placeholder="Mise €" required style="width:100px">
+    <button class="primary">Ajouter</button>
+  </form>
+  <div class="row small muted" style="margin-bottom:10px">Capital de départ : <input id="b0" type="number" min="0" step="1" value="${s.bankroll0}" style="width:100px"><button id="b0s" class="sm">Enregistrer</button> · disponible hors paris en cours : ${money(s.available)}</div>
+  <div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th>Marché</th><th class="n">Cote</th><th class="n">Mise</th><th>Statut</th><th></th></tr></thead><tbody>
+  ${d.bets.map(b => `<tr><td class="small muted">${dFr(b.date)}</td><td>${esc(b.label)}</td><td>${esc(b.market)}</td><td class="n">${f1(b.odd)}</td><td class="n">${money(b.stake)}</td>
+   <td><span class="pill ${b.status === 'won' ? 'v' : b.status === 'lost' ? 'd' : ''}">${stLabel[b.status]}</span></td>
+   <td class="row">${b.status === 'pending' ? `<button class="sm" data-st="won" data-id="${b.id}">Gagné</button><button class="sm" data-st="lost" data-id="${b.id}">Perdu</button><button class="sm" data-st="void" data-id="${b.id}">Remboursé</button>` : `<button class="sm" data-st="pending" data-id="${b.id}">Rouvrir</button>`}<button class="sm" data-del="${b.id}">Suppr.</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Aucun pari dans cette bankroll.</td></tr>'}</tbody></table></div>
+  <p class="small muted">Suivi local, stocké dans data/bets.json. Rien n'est envoyé nulle part.</p>`;
+  const wrap = fn => e => fn(e).then(() => route()).catch(er => { if (er.message !== 'annulé') notify(er.message); });
+  document.getElementById('bf').onsubmit = wrap(async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); await post('/api/bets', { ...f, odd: +f.odd, stake: +f.stake, bankrollId: d.selected }); });
+  document.getElementById('b0s').onclick = wrap(() => post('/api/bankroll', { id: d.selected, bankroll: +document.getElementById('b0').value }));
+  $app.querySelectorAll('[data-act]').forEach(b => b.onclick = wrap(() => post('/api/bankrolls/active', { id: b.dataset.act })));
+  // Création / renommage / suppression : formulaires dans la page (pas de prompt/confirm).
+  const panel = document.getElementById('bk-panel');
+  const open = (html, onOk) => {
+    panel.innerHTML = `<div class="card row">${html}<button class="primary" id="pk-ok">OK</button><button id="pk-no">Annuler</button></div>`;
+    document.getElementById('pk-no').onclick = () => { panel.innerHTML = ''; };
+    document.getElementById('pk-ok').onclick = wrap(onOk);
+    const i = panel.querySelector('input'); if (i) i.focus();
+  };
+  document.getElementById('bk-new').onclick = () => open('<input id="pk-name" placeholder="Nom" maxlength="40"><input id="pk-amt" type="number" min="0" step="1" value="100" style="width:100px" aria-label="Capital de départ">', () => post('/api/bankrolls', { name: document.getElementById('pk-name').value, bankroll0: +document.getElementById('pk-amt').value }));
+  document.getElementById('bk-ren').onclick = () => open(`<input id="pk-name" maxlength="40" value="${esc(sel.name)}">`, () => post('/api/bankrolls/rename', { id: d.selected, name: document.getElementById('pk-name').value }));
+  document.getElementById('bk-del').onclick = () => open(`<span>Supprimer la bankroll « ${esc(sel.name)} » et ses ${sel.count} pari(s) ? Action irréversible.</span>`, () => post('/api/bankrolls/delete', { id: d.selected }));
+  $app.querySelectorAll('[data-st]').forEach(b => b.onclick = wrap(() => post('/api/bets/status', { id: b.dataset.id, status: b.dataset.st })));
+  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = wrap(async () => {
+    // Double clic de confirmation (confirm() est bloqué dans certains navigateurs).
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.dataset.txt = b.textContent; b.textContent = 'Confirmer ?'; setTimeout(() => { delete b.dataset.armed; b.textContent = b.dataset.txt; }, 3000); throw new Error('annulé'); }
+    await post('/api/bets/delete', { id: b.dataset.del });
+  }));
+}
+
+// ---------- Séries ----------
+const SERIES_COLS = [['sansHT', 'Sans but MT'], ['sans15', 'Sans +1,5'], ['sansBtts', 'Sans BTTS'], ['avec25', 'Avec +2,5'], ['avecBtts', 'Avec BTTS'], ['victoires', 'Victoires'], ['invaincu', 'Sans défaite']];
+async function pageSeries(p) {
+  const comp = p.get('comp') || '', sort = SERIES_COLS.some(c => c[0] === p.get('sort')) ? p.get('sort') : 'sansHT';
+  const d = await j(`/api/series?comp=${enc(comp)}`);
+  const rows = d.rows.slice().sort((a, b) => b[sort] - a[sort] || b.n - a.n).slice(0, 100);
+  const leagues = COMPS.filter(c => c.league).map(c => `<option value="${c.code}" ${comp === c.code ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const go = o => { const n = { comp, sort, ...o }; location.hash = '#/series?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v)); };
+  $app.innerHTML = `<h1>Séries</h1>
+  <p class="muted small">Nombre de matchs de championnat consécutifs (les plus récents, 2 saisons chargées) avec ou sans l'évènement. Cliquez sur un titre de colonne pour trier. Une série n'est pas une prédiction : elle décrit seulement le passé.</p>
+  <div class="filters"><select id="fc"><option value="">Tous les championnats</option>${leagues}</select><span class="muted small">${d.total} équipes</span></div>
+  <div class="card scroll"><table><thead><tr><th>Équipe</th>${SERIES_COLS.map(c => `<th class="n"><a href="#" data-sort="${c[0]}" style="color:${c[0] === sort ? 'var(--acc)' : 'inherit'}">${c[1]}</a></th>`).join('')}<th>Prochain match</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${teamLink(r.team)}<div class="small muted">${esc((COMPS.find(c => c.code === r.comp) || {}).name || r.comp)} · ${r.n} matchs</div></td>
+    ${SERIES_COLS.map(c => `<td class="n"><a href="#/equipe/${enc(r.team)}" style="color:${r[c[0]] >= 3 ? 'var(--acc)' : 'inherit'};font-weight:${r[c[0]] >= 3 ? 700 : 400}">${r[c[0]]}</a></td>`).join('')}
+    <td class="small">${r.next ? `<a href="#/match/${enc(r.next.id)}">${r.next.home ? 'vs' : '@'} ${esc(r.next.opp)}</a> <span class="muted">${dFr(r.next.date)}</span>` : '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">Aucune donnée.</td></tr>'}</tbody></table></div>`;
+  document.getElementById('fc').onchange = e => go({ comp: e.target.value });
+  $app.querySelectorAll('[data-sort]').forEach(a => a.onclick = e => { e.preventDefault(); go({ sort: a.dataset.sort }); });
+}
+
+// ---------- Évènements ----------
+const EVENT_OPTS = [['ht05', '+0,5 but à la mi-temps'], ['o15', '+1,5 but'], ['o25', '+2,5 buts'], ['btts', 'Les deux marquent']];
+async function pageEvenements(p) {
+  const ev = EVENT_OPTS.some(e => e[0] === p.get('event')) ? p.get('event') : 'ht05', comp = p.get('comp') || '', min = p.get('min') || '5';
+  const d = await j(`/api/events?event=${ev}&comp=${enc(comp)}&min=${enc(min)}`);
+  const opts = COMPS.map(c => `<option value="${c.code}" ${comp === c.code ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const go = o => { const n = { event: ev, comp, min, ...o }; location.hash = '#/evenements?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v)); };
+  $app.innerHTML = `<h1>Évènements</h1>
+  <p class="muted small">Probabilité empirique = moyenne de la fréquence de l'évènement dans les matchs à domicile de l'équipe qui reçoit et dans les matchs à l'extérieur de l'autre équipe (saison en cours). La proba du modèle de Poisson est affichée à côté quand elle existe. Estimations, aucun gain garanti.</p>
+  <div class="filters"><select id="fe">${EVENT_OPTS.map(e => `<option value="${e[0]}" ${e[0] === ev ? 'selected' : ''}>${e[1]}</option>`).join('')}</select>
+    <select id="fc"><option value="">Toutes les compétitions</option>${opts}</select>
+    <label class="small muted">Matchs min. par équipe <select id="fm">${['3', '5', '8', '10'].map(v => `<option ${v === min ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <span class="muted small">${d.total} match(s)</span></div>
+  <div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th class="n">Proba (${esc(d.label)})</th><th class="n">Matchs utilisés</th><th class="n">Modèle</th><th>Fiabilité</th></tr></thead><tbody>
+  ${d.rows.map(r => `<tr><td class="small muted">${dFr(r.date)}${r.time ? '<br>' + esc(r.time) : ''}</td><td><a href="#/match/${enc(r.id)}">${esc(r.home)} - ${esc(r.away)}</a><div class="small muted">${esc(r.compName)}</div></td>
+   <td class="n"><b>${pc(r.prob)}</b><div class="small muted">dom. ${pc(r.pHome)} · ext. ${pc(r.pAway)}</div></td><td class="n">${r.nHome} + ${r.nAway}</td><td class="n">${pc(r.model)}</td><td>${relBadge(r.rel)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucun match à venir avec assez de données.</td></tr>'}</tbody></table></div>`;
+  document.getElementById('fe').onchange = e => go({ event: e.target.value });
+  document.getElementById('fc').onchange = e => go({ comp: e.target.value });
+  document.getElementById('fm').onchange = e => go({ min: e.target.value });
+}
+
+// ---------- Algorithmes ----------
+const PCT_FIELDS = ['prob', 'edge', 'evprob', 'histroi'];
+const OP_LABEL = { '>=': '≥', '<=': '≤', between: 'entre' };
+let ALGO_META = null;
+const algoMeta = async () => ALGO_META || (ALGO_META = await j('/api/algos/meta'));
+const BET_MARKET = { '1': '1', N: 'N', '2': '2', 'O2.5': 'O2.5', 'U2.5': 'U2.5', BTTS: 'BTTS' };
+
+function condText(c, meta) {
+  const pct = PCT_FIELDS.includes(c.field), f = v => (pct ? pc(v) : String(v));
+  const name = c.field === 'series' ? `Série ${c.side === 'away' ? 'extérieur' : 'domicile'} : ${meta.series[c.serie]}` : meta.fields[c.field];
+  return `${name} ${OP_LABEL[c.op]} ${c.op === 'between' ? f(c.a) + ' et ' + f(c.b) : f(c.a)}`;
+}
+function condValue(c) {
+  if (c.value == null) return 'non calculable';
+  if (PCT_FIELDS.includes(c.field)) return pc(c.value, 1);
+  return f1(c.value, c.field === 'odd' || c.field === 'ppgGap' ? 2 : 0);
+}
+function curveSvg(curve) {
+  if (curve.length < 2) return '<p class="muted small">Pas assez de paris pour tracer une courbe.</p>';
+  const W = 640, H = 170, P = 8, vals = [0, ...curve.map(c => c.cum)], lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const x = i => P + (i / (curve.length - 1)) * (W - 2 * P), y = v => H - P - ((v - lo) / span) * (H - 2 * P);
+  const pts = curve.map((c, i) => `${x(i).toFixed(1)},${y(c.cum).toFixed(1)}`).join(' ');
+  const last = curve[curve.length - 1].cum;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Profit cumulé en unités" style="background:var(--card2);border-radius:8px">
+    <line x1="${P}" x2="${W - P}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="#4b5666" stroke-dasharray="4 4"/>
+    <polyline fill="none" stroke="${last >= 0 ? '#4cc38a' : '#e5645f'}" stroke-width="2" points="${pts}"/>
+    <text x="${P + 4}" y="14" fill="#8b98a8" font-size="11">max ${hi.toFixed(1)} u</text><text x="${P + 4}" y="${H - 12}" fill="#8b98a8" font-size="11">min ${lo.toFixed(1)} u</text></svg>`;
+}
+const roiTxt = (r, d = 1) => (r == null ? '–' : `<span class="${r >= 0 ? 'pos' : 'neg'}">${r >= 0 ? '+' : ''}${pc(r, d)}</span>`);
+
+async function pageAlgos() {
+  const [d, meta] = await Promise.all([j('/api/algos'), algoMeta()]);
+  $app.innerHTML = `<h1>Algorithmes</h1>
+  <div class="note">Vos règles de pari personnelles. Le backtest rejoue la règle sur les matchs passés avec les seules données antérieures à chaque match ; résultats passés ≠ résultats futurs. Outil d'analyse, aucun gain garanti.</div>
+  <div class="row" style="margin-bottom:10px"><a href="#/algorithmes/new"><button class="primary">+ Nouvel algorithme</button></a></div>
+  <div class="card scroll"><table><thead><tr><th>Nom</th><th>Marché</th><th>État</th><th class="n">Matchs à venir</th><th class="n">ROI backtest</th><th class="n">ROI suivi</th></tr></thead><tbody>
+  ${d.algos.map(a => `<tr><td><a href="#/algorithmes/${a.id}">${esc(a.name)}</a>${a.example ? ' <span class="pill">exemple</span>' : ''}</td><td>${esc(meta.markets[a.market])}</td>
+    <td><button class="sm ${a.active ? 'primary' : ''}" data-tg="${a.id}" data-on="${a.active ? 1 : 0}">${a.active ? 'Actif' : 'Inactif'}</button></td>
+    <td class="n">${a.upcoming}</td><td class="n">${a.backtest.hasOdds ? roiTxt(a.backtest.roi) : '<span class="muted">n/a</span>'}<div class="small muted">${a.backtest.n} paris${a.backtest.hasOdds ? '' : ' · réussite ' + pc(a.backtest.hitRate)}</div></td>
+    <td class="n">${roiTxt(a.tracking.roi)}<div class="small muted">${a.tracking.settled} réglés · ${a.tracking.pending} en cours</div></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucun algorithme.</td></tr>'}</tbody></table></div>`;
+  $app.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => post(`/api/algos/${b.dataset.tg}/active`, { active: b.dataset.on !== '1' }).then(() => route()).catch(e => notify(e.message)));
+}
+
+async function pageAlgoForm(id) {
+  const meta = await algoMeta();
+  let a = { name: '', market: '1', comps: [], reliable: true, active: false, conditions: [] };
+  if (id !== 'new') a = (await j(`/api/algos/${id}`)).algo;
+  const st = { conds: a.conditions.map(c => ({ ...c, a: PCT_FIELDS.includes(c.field) ? c.a * 100 : c.a, b: c.b == null ? '' : PCT_FIELDS.includes(c.field) ? c.b * 100 : c.b })) };
+  const sel = (cls, opts, cur) => `<select class="${cls}">${opts.map(o => `<option value="${esc(o[0])}" ${o[0] === cur ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
+  $app.innerHTML = `<h1>${id === 'new' ? 'Nouvel algorithme' : 'Modifier : ' + esc(a.name)}</h1>
+  <div class="card"><div class="row" style="margin-bottom:10px"><input id="af-name" placeholder="Nom" maxlength="60" value="${esc(a.name)}" style="flex:1;min-width:200px">
+    <select id="af-market">${Object.entries(meta.markets).map(([k, v]) => `<option value="${esc(k)}" ${k === a.market ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+    <div class="small muted">Championnats (aucun coché = tous)</div><div class="row" style="margin:6px 0 10px">${meta.comps.map(c => `<label class="small"><input type="checkbox" class="af-comp" value="${c.code}" ${a.comps.includes(c.code) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}</div>
+    <label class="small"><input type="checkbox" id="af-rel" ${a.reliable ? 'checked' : ''}> Fiabilité obligatoire (au moins 10 matchs analysés pour chaque équipe)</label>
+    <label class="small" style="margin-left:14px"><input type="checkbox" id="af-act" ${a.active ? 'checked' : ''}> Actif (suivi des correspondances)</label>
+    <h2>Conditions (toutes doivent être vraies)</h2><div id="af-conds"></div>
+    <div class="row" style="margin-top:8px"><button class="sm" id="af-add">+ Condition</button></div>
+    <p class="small muted">Les pourcentages se saisissent en % (ex. 55 pour 55 %). Une condition non calculable (pas de cote, pas assez de matchs) exclut le match.</p>
+    <div class="row"><button class="primary" id="af-save">Enregistrer</button><a href="#/algorithmes${id === 'new' ? '' : '/' + id}"><button>Annuler</button></a></div></div>`;
+  const draw = () => {
+    document.getElementById('af-conds').innerHTML = st.conds.map((c, i) => `<div class="row" data-i="${i}" style="margin-bottom:6px">
+      ${sel('cf', Object.entries(meta.fields), c.field)}
+      ${c.field === 'series' ? sel('cs', [['home', 'domicile'], ['away', 'extérieur']], c.side || 'home') + sel('cr', Object.entries(meta.series), c.serie || 'avec25') : ''}
+      ${sel('co', meta.ops.map(o => [o, OP_LABEL[o]]), c.op)}
+      <input class="ca" type="number" step="any" value="${esc(c.a)}" style="width:90px" aria-label="Valeur">${c.op === 'between' ? `<span class="small muted">et</span><input class="cb" type="number" step="any" value="${esc(c.b)}" style="width:90px" aria-label="Valeur max">` : ''}
+      <span class="small muted">${PCT_FIELDS.includes(c.field) ? '%' : ''}</span><button class="sm" data-rm="${i}">Retirer</button></div>`).join('') || '<span class="muted small">Aucune condition : toutes les rencontres du marché correspondraient.</span>';
+    document.querySelectorAll('#af-conds [data-i]').forEach(row => {
+      const c = st.conds[+row.dataset.i], g = k => row.querySelector(k);
+      g('.cf').onchange = e => { c.field = e.target.value; if (c.field === 'series') { c.serie = c.serie || 'avec25'; c.side = c.side || 'home'; } draw(); };
+      if (g('.cs')) g('.cs').onchange = e => { c.side = e.target.value; }; if (g('.cr')) g('.cr').onchange = e => { c.serie = e.target.value; };
+      g('.co').onchange = e => { c.op = e.target.value; draw(); };
+      g('.ca').oninput = e => { c.a = e.target.value; }; if (g('.cb')) g('.cb').oninput = e => { c.b = e.target.value; };
+      g('[data-rm]').onclick = () => { st.conds.splice(+row.dataset.i, 1); draw(); };
+    });
+  };
+  draw();
+  document.getElementById('af-add').onclick = () => { st.conds.push({ field: 'prob', op: '>=', a: 55, b: '' }); draw(); };
+  document.getElementById('af-save').onclick = async () => {
+    const conditions = st.conds.map(c => { const k = PCT_FIELDS.includes(c.field) ? 0.01 : 1, o = { field: c.field, op: c.op, a: +c.a * k }; if (c.op === 'between') o.b = +c.b * k; if (c.field === 'series') { o.serie = c.serie; o.side = c.side; } return o; });
+    const body = { id: id === 'new' ? undefined : id, name: document.getElementById('af-name').value, market: document.getElementById('af-market').value,
+      comps: [...document.querySelectorAll('.af-comp:checked')].map(x => x.value), reliable: document.getElementById('af-rel').checked, active: document.getElementById('af-act').checked, conditions };
+    try { const r = await post('/api/algos', body); location.hash = `#/algorithmes/${r.algo.id}`; } catch (e) { notify(e.message); }
+  };
+}
+
+async function pageAlgo(id, p) {
+  const tab = ['matches', 'backtest', 'tracking'].includes(p.get('tab')) ? p.get('tab') : 'matches';
+  const meta = await algoMeta();
+  const d = await j(`/api/algos/${id}/${tab}`), a = d.algo;
+  const tabs = [['matches', 'Correspondances'], ['backtest', 'Backtest'], ['tracking', 'Suivi']];
+  let body = '';
+  if (tab === 'matches') {
+    body = `<div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th class="n">Cote</th><th class="n">Proba</th><th class="n">Cote juste</th><th class="n">Marge</th><th>Conditions</th><th></th></tr></thead><tbody>
+    ${d.rows.map(r => `<tr><td class="small muted">${dFr(r.date)}${r.time ? '<br>' + esc(r.time) : ''}</td><td><a href="#/match/${enc(r.id)}">${esc(r.home)} - ${esc(r.away)}</a><div class="small muted">${esc(r.compName)} ${relBadge({ ok: r.reliable, nHome: r.reliableN, nAway: r.reliableN })}</div></td>
+      <td class="n">${r.odd ? f1(r.odd) : '–'}</td><td class="n">${pc(r.prob, 1)}</td><td class="n">${f1(r.fair)}</td><td class="n">${r.edge == null ? '–' : (r.edge >= 0 ? '+' : '') + pc(r.edge, 1)}</td>
+      <td class="small">${r.values.map(c => `${esc(condText(c, meta))} : <b>${esc(condValue(c))}</b>`).join('<br>') || '<span class="muted">aucune</span>'}</td>
+      <td><button class="sm" data-bet="${esc(r.id)}">+ pari</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Aucun match à venir ne correspond.</td></tr>'}</tbody></table></div>
+    <p class="small muted">${a.active ? 'Algorithme actif : chaque correspondance est enregistrée dans l\'onglet Suivi.' : 'Algorithme inactif : activez-le pour enregistrer les correspondances dans le suivi.'}${a.market === 'O1.5' || a.market === 'BTTS' || a.market === 'HT05' ? ' Pas de cote bookmaker chargée pour ce marché : saisissez la cote en plaçant le pari.' : ''}</p>`;
+  } else if (tab === 'backtest') {
+    body = `<div class="note">Résultats passés ≠ résultats futurs. Rejeu walk-forward : pour chaque match passé, le modèle, les séries, les fréquences, le profilage de cotes et le classement n'utilisent que les matchs des jours précédents (au moins ${d.minPrior} matchs du championnat requis avant le match). Cotes moyennes historiques du CSV, mise fixe de 1 unité.</div>
+    <div class="grid g4"><div class="card kpi">${d.n}<small>Paris (sur ${d.considered} matchs examinés)</small></div><div class="card kpi">${d.won} · ${d.hitRate == null ? '–' : pc(d.hitRate, 1)}<small>Gagnés · taux de réussite</small></div>
+    ${d.hasOdds ? `<div class="card kpi">${d.profit >= 0 ? '+' : ''}${f1(d.profit, 1)} u<small>Profit à mise fixe 1 u</small></div><div class="card kpi">${roiTxt(d.roi)}<small>ROI${d.roiCi ? ' · IC 95 % : ' + pc(d.roiCi[0]) + ' à ' + pc(d.roiCi[1]) : ''}</small></div>
+    <div class="card kpi">${f1(d.maxDrawdown, 1)} u<small>Drawdown maximum</small></div>` : `<div class="card kpi">${pc(d.avgProb, 1)}<small>Proba moyenne du modèle (à comparer à la réussite)</small></div><div class="card" style="grid-column:span 2"><span class="small muted">Pas de cotes historiques pour ce marché : profit et ROI indisponibles.</span></div>`}</div>
+    ${d.n < 30 ? '<div class="note">Moins de 30 paris : résultats très peu fiables.</div>' : ''}
+    ${d.hasOdds ? '<h2>Profit cumulé (unités)</h2>' + curveSvg(d.curve) : ''}
+    <h2>Par championnat</h2>${aggTable(d.byComp, d.hasOdds, k => esc((COMPS.find(c => c.code === k) || {}).name || k))}
+    <h2>Par mois</h2>${aggTable(d.byMonth, d.hasOdds, esc)}
+    <h2>Derniers paris${d.n > d.bets.length ? ` (${d.bets.length} sur ${d.n})` : ''}</h2><div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th class="n">Cote</th><th class="n">Proba</th><th class="n">Score</th><th>Résultat</th></tr></thead><tbody>
+    ${d.bets.map(b => `<tr><td class="small muted">${dFr(b.date)}</td><td>${esc(b.home)} - ${esc(b.away)} <span class="small muted">${esc(b.comp)}</span></td><td class="n">${b.odd ? f1(b.odd) : '–'}</td><td class="n">${pc(b.prob, 1)}</td><td class="n">${b.hg}-${b.ag}</td><td><span class="pill ${b.win ? 'v' : 'd'}">${b.win ? 'gagné' : 'perdu'}</span></td></tr>`).join('')}</tbody></table></div>`;
+  } else {
+    const s = d.stats;
+    body = `<div class="note">Suivi réel : correspondances enregistrées au moment de leur détection (cote et proba figées), réglées à la mise à jour des données. Distinct du backtest.</div>
+    <div class="grid g4"><div class="card kpi">${s.total}<small>Enregistrés (${s.pending} en cours, ${s.void} remboursés)</small></div><div class="card kpi">${s.won}/${s.settled}<small>Gagnés / réglés · ${s.hitRate == null ? '–' : pc(s.hitRate)}</small></div>
+    <div class="card kpi">${s.profit == null ? '–' : (s.profit >= 0 ? '+' : '') + f1(s.profit, 1) + ' u'}<small>Profit à mise fixe 1 u (${s.nOdds} avec cote)</small></div><div class="card kpi">${roiTxt(s.roi)}<small>ROI${s.roiCi ? ' · IC 95 % : ' + pc(s.roiCi[0]) + ' à ' + pc(s.roiCi[1]) : ''}</small></div></div>
+    <div class="card scroll"><table><thead><tr><th>Détecté</th><th>Match</th><th class="n">Cote</th><th class="n">Proba</th><th>Statut</th></tr></thead><tbody>
+    ${d.entries.map(t => `<tr><td class="small muted">${new Date(t.detectedAt).toLocaleDateString('fr-FR')}</td><td><a href="#/match/${enc(t.matchId)}">${esc(t.home)} - ${esc(t.away)}</a> <span class="small muted">${dFr(t.date)}${t.score ? ' · ' + esc(t.score) : ''}</span></td><td class="n">${t.odd ? f1(t.odd) : '–'}</td><td class="n">${pc(t.prob, 1)}</td>
+      <td><span class="pill ${t.status === 'won' ? 'v' : t.status === 'lost' ? 'd' : ''}">${{ pending: 'en cours', won: 'gagné', lost: 'perdu', void: 'remboursé' }[t.status]}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Rien d\'enregistré pour le moment (activez l\'algorithme).</td></tr>'}</tbody></table></div>`;
+  }
+  $app.innerHTML = `<p class="small"><a href="#/algorithmes">&larr; Algorithmes</a></p><h1>${esc(a.name)} <span class="pill">${esc(meta.markets[a.market])}</span> <span class="pill ${a.active ? 'v' : ''}">${a.active ? 'actif' : 'inactif'}</span></h1>
+  <p class="small muted">${a.conditions.map(c => esc(condText(c, meta))).join(' ET ') || 'Aucune condition'}${a.reliable ? ' ET fiabilité (≥10 matchs)' : ''} · ${a.comps.length ? a.comps.map(esc).join(', ') : 'tous les championnats'}</p>
+  <div class="row" style="margin-bottom:12px"><span class="tabs row">${tabs.map(t => `<button data-tab="${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}</button>`).join('')}</span>
+    <button class="sm" id="al-act">${a.active ? 'Désactiver' : 'Activer'}</button><a href="#/algorithmes/${id}/edit"><button class="sm">Modifier</button></a><button class="sm" id="al-del">Supprimer</button><span id="al-conf"></span></div>
+  ${body}`;
+  $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { location.hash = `#/algorithmes/${id}?tab=${b.dataset.tab}`; });
+  document.getElementById('al-act').onclick = () => post(`/api/algos/${id}/active`, { active: !a.active }).then(() => route()).catch(e => notify(e.message));
+  document.getElementById('al-del').onclick = () => { // confirmation dans la page
+    document.getElementById('al-conf').innerHTML = ` <span class="small">Supprimer « ${esc(a.name)} » et son suivi ?</span> <button class="sm primary" id="al-yes">Oui, supprimer</button> <button class="sm" id="al-no">Non</button>`;
+    document.getElementById('al-no').onclick = () => { document.getElementById('al-conf').innerHTML = ''; };
+    document.getElementById('al-yes').onclick = () => post(`/api/algos/${id}/delete`).then(() => { location.hash = '#/algorithmes'; }).catch(e => notify(e.message));
+  };
+  $app.querySelectorAll('[data-bet]').forEach(b => b.onclick = () => {
+    const r = d.rows.find(x => x.id === b.dataset.bet), box = document.createElement('span');
+    box.className = 'row'; box.style.gap = '4px';
+    box.innerHTML = `<input type="number" min="1.01" step="0.01" value="${r.odd ? r.odd : ''}" placeholder="cote" style="width:70px" aria-label="Cote"><input type="number" min="0.01" step="0.01" value="10" style="width:70px" aria-label="Mise en euros"> € <button type="button">OK</button><button type="button">✕</button>`;
+    const [oi, si, okB, noB] = box.querySelectorAll('input,button');
+    b.replaceWith(box); si.focus();
+    noB.onclick = () => box.replaceWith(b);
+    okB.onclick = () => {
+      okB.disabled = true;
+      const label = `${r.home} - ${r.away}` + (BET_MARKET[a.market] ? '' : ` (${meta.markets[a.market]})`);
+      post('/api/bets', { label, market: BET_MARKET[a.market] || 'Autre', odd: +oi.value, stake: +si.value, date: r.date, matchId: r.id })
+        .then(() => { box.textContent = 'ajouté à la bankroll active'; notify('Pari ajouté'); }).catch(e => { okB.disabled = false; notify(e.message); });
+    };
+  });
+}
+function aggTable(rows, hasOdds, label) {
+  return `<div class="card scroll"><table><thead><tr><th></th><th class="n">Paris</th><th class="n">Gagnés</th><th class="n">Réussite</th>${hasOdds ? '<th class="n">Profit (u)</th><th class="n">ROI</th>' : ''}</tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${label(r.key)}</td><td class="n">${r.n}</td><td class="n">${r.won}</td><td class="n">${pc(r.hitRate)}</td>${hasOdds ? `<td class="n">${r.profit >= 0 ? '+' : ''}${f1(r.profit, 1)}</td><td class="n">${roiTxt(r.roi)}</td>` : ''}</tr>`).join('') || '<tr><td class="muted">Aucun pari.</td></tr>'}</tbody></table></div>`;
+}
+
+let pollTimer = null;
+async function pageDonnees() {
+  const d = await j('/api/status');
+  const m = d.meta;
+  const rep = m ? m.report : [];
+  $app.innerHTML = `<h1>Données</h1>
+  <div class="card row"><button class="primary" id="upd" ${d.updating ? 'disabled' : ''}>${d.updating ? 'Mise à jour…' : 'Mettre à jour les données'}</button>
+    <span class="muted small">${m ? 'Dernière mise à jour : ' + new Date(m.updatedAt).toLocaleString('fr-FR') : 'Jamais mis à jour'} · ${d.total} matchs · ${d.eloClubs} clubs Elo · clé football-data.org : ${d.hasKey ? 'présente' : 'absente (optionnelle)'}</span></div>
+  ${d.log.length ? `<pre class="log">${esc(d.log.join('\n'))}</pre>` : ''}
+  <h2>Compétitions</h2><div class="card scroll"><table><thead><tr><th>Compétition</th><th>Pays</th><th class="n">Joués</th><th class="n">À venir</th></tr></thead><tbody>
+  ${d.comps.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.country)}</td><td class="n">${c.finished}</td><td class="n">${c.upcoming}</td></tr>`).join('')}</tbody></table></div>
+  <div class="note">Europa League, Conference League et calendrier de la Ligue des champions : source ESPN (API publique non officielle, sans clé), susceptible de changer ou de disparaître. Estimations via Elo et stats nationales des clubs.</div>
+  ${rep.length ? `<h2>Rapport de la dernière mise à jour</h2><div class="card scroll"><table><tbody>${rep.filter(r => r.state !== 'frais').map(r => `<tr><td>${esc(r.source)}</td><td>${esc(r.item)}</td><td><span class="pill ${r.state === 'echec' ? 'd' : 'warn'}">${esc(r.state)}</span></td><td class="small muted">${esc(r.error || '')}</td></tr>`).join('') || '<tr><td class="muted">Toutes les sources ont répondu.</td></tr>'}</tbody></table></div>` : ''}`;
+  const btn = document.getElementById('upd');
+  btn.onclick = async () => { btn.disabled = true; try { await post('/api/update'); } catch (e) { notify(e.message); } route(); };
+  if (d.updating) pollTimer = setTimeout(() => { if (location.hash.startsWith('#/donnees')) pageDonnees(); }, 2000);
+}
+
+// ---------- Routeur ----------
+async function route() {
+  clearTimeout(pollTimer);
+  const [path, qs] = (location.hash.slice(1) || '/matchs').split('?');
+  const p = new URLSearchParams(qs || '');
+  const seg = path.split('/').filter(Boolean);
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.r === (seg[0] === 'equipe' ? 'equipes' : seg[0] === 'match' ? 'matchs' : seg[0])));
+  try {
+    if (!COMPS.length) COMPS = (await j('/api/status')).comps;
+    if (seg[0] === 'equipe' && seg[1]) await pageEquipe(decodeURIComponent(seg[1]), p);
+    else if (seg[0] === 'match' && seg[1]) await pageMatch(decodeURIComponent(seg[1]));
+    else if (seg[0] === 'equipes') await pageEquipes(p);
+    else if (seg[0] === 'classements') await pageClassements(p);
+    else if (seg[0] === 'buteurs') await pageButeurs(p);
+    else if (seg[0] === 'value') await pageValue(p);
+    else if (seg[0] === 'paris') await pageParis();
+    else if (seg[0] === 'algorithmes' && seg[1] && seg[2] === 'edit') await pageAlgoForm(seg[1]);
+    else if (seg[0] === 'algorithmes' && seg[1] === 'new') await pageAlgoForm('new');
+    else if (seg[0] === 'algorithmes' && seg[1]) await pageAlgo(seg[1], p);
+    else if (seg[0] === 'algorithmes') await pageAlgos();
+    else if (seg[0] === 'series') await pageSeries(p);
+    else if (seg[0] === 'evenements') await pageEvenements(p);
+    else if (seg[0] === 'donnees') await pageDonnees();
+    else await pageMatchs(p);
+  } catch (e) { $app.innerHTML = `<div class="note">Erreur : ${esc(e.message)}</div>`; }
+  window.scrollTo(0, 0);
+  startLive();
+}
+
+// ---------- Scores en direct ----------
+// Rafraîchit toutes les 30 s les emplacements [data-live] de la page (le serveur met en cache 30 s).
+let liveTimer = null;
+
+// ---------- Stats du match (en direct / après match) ----------
+function statsCard(d) {
+  if (!d.stats || d.state === 'pre') return '';
+  const t = d.teams || [], hn = (t[0] && t[0].team) || 'Domicile', an = (t[1] && t[1].team) || 'Extérieur';
+  const row = s => {
+    const tot = s.home + s.away, hw = tot ? (s.home / tot) * 100 : 50;
+    const f = v => (s.pct ? v + ' %' : v);
+    const hb = s.home > s.away ? 'font-weight:700' : '', ab = s.away > s.home ? 'font-weight:700' : '';
+    return `<div style="margin:7px 0"><div class="small" style="display:flex;justify-content:space-between"><span style="${hb}">${f(s.home)}</span><span class="muted">${esc(s.label)}</span><span style="${ab}">${f(s.away)}</span></div>
+      <div class="bar" style="margin-top:3px"><i class="b1" style="width:${hw}%"></i><i class="b2" style="width:${100 - hw}%"></i></div></div>`;
+  };
+  return `<h2>Stats du match ${d.state === 'in' ? '<span style="color:#e5484d;font-size:13px">● en direct</span>' : ''}</h2>
+    <div class="card"><div class="small" style="display:flex;justify-content:space-between;margin-bottom:4px"><b>${esc(hn)}</b><b>${esc(an)}</b></div>${d.stats.map(row).join('')}</div>`;
+}
+
+// ---------- Compositions ----------
+async function loadLineups(id) {
+  const box = document.getElementById('lineups');
+  if (!box || box.dataset.id !== id) return;
+  if (!box.innerHTML) box.innerHTML = '<div class="card small muted">Compositions : chargement…</div>';
+  try {
+    const d = await j('/api/lineups?id=' + enc(id));
+    if (document.getElementById('lineups') !== box) return; // page changée entre-temps
+    const statsHtml = statsCard(d);
+    if (!d.available) { box.innerHTML = statsHtml + `<div class="card small muted">Compositions : ${esc(d.reason)}</div>`; return; }
+    const pl = p => `<div class="small" style="display:flex;gap:6px;${p.out ? 'opacity:.55' : ''}"><span class="muted" style="min-width:22px;text-align:right">${esc(p.n)}</span><span>${esc(p.name)}</span><span class="muted">${esc(p.pos)}</span>${p.in ? '<span style="color:#30a46c">▲ entré</span>' : ''}${p.out ? '<span style="color:#e5484d">▼ sorti</span>' : ''}</div>`;
+    const col = t => `<div><b>${esc(t.team)}</b> ${t.formation ? `<span class="muted small">(${esc(t.formation)})</span>` : ''}
+      <div class="small muted" style="margin:6px 0 2px">Titulaires</div>${t.players.filter(p => p.starter).map(pl).join('')}
+      <div class="small muted" style="margin:8px 0 2px">Remplaçants</div>${t.players.filter(p => !p.starter).map(pl).join('') || '<div class="small muted">–</div>'}</div>`;
+    box.innerHTML = statsHtml + `<h2>Compositions</h2><div class="card"><div class="grid g2">${d.teams.map(col).join('')}</div><p class="small muted" style="margin-top:8px">Source : ESPN (non officielle).</p></div>`;
+  } catch (e) { box.innerHTML = `<div class="card small muted">Compositions indisponibles (${esc(e.message)}).</div>`; }
+}
+const EV_ICON = { goal: '⚽', pen: '⚽ (pen.)', og: '⚽ (csc)', yellow: '🟨', red: '🟥' };
+const evText = e => `${EV_ICON[e.kind] || ''} ${esc(e.player)} ${esc(e.min)}`;
+// Liste des matchs : une ligne compacte, buts en premier.
+const evLine = evs => {
+  const goals = evs.filter(e => /goal|pen|og/.test(e.kind)), cards = evs.filter(e => !/goal|pen|og/.test(e.kind));
+  return `<span class="muted">${[...goals, ...cards].map(evText).join(' · ')}</span>`;
+};
+// Page match : deux colonnes domicile / extérieur.
+const evBlock = (evs, home, away) => {
+  const col = (side, name) => `<div><b>${esc(name)}</b>${evs.filter(e => e.side === side).map(e => `<div class="small">${evText(e)}</div>`).join('') || '<div class="small muted">–</div>'}</div>`;
+  return `<div class="card"><div class="small muted" style="margin-bottom:6px">En direct : buteurs et cartons</div><div class="grid g2">${col('home', home)}${col('away', away)}</div></div>`;
+};
+async function startLive() {
+  clearTimeout(liveTimer);
+  const slots = [...document.querySelectorAll('[data-live]')];
+  if (!slots.length) return;
+  try {
+    const { live } = await j('/api/live');
+    const lu = document.getElementById('lineups');
+    if (lu && live[lu.dataset.id] && live[lu.dataset.id].state === 'in') loadLineups(lu.dataset.id); // remplacements en cours de match
+    for (const el of document.querySelectorAll('[data-live-ev]')) {
+      const lv = live[el.dataset.liveEv];
+      el.innerHTML = lv && lv.events && lv.events.length ? (el.dataset.big ? evBlock(lv.events, el.dataset.home, el.dataset.away) : evLine(lv.events)) : '';
+    }
+    for (const el of slots) {
+      const lv = live[el.dataset.live];
+      if (!lv) { el.innerHTML = ''; continue; }
+      const color = lv.state === 'in' ? '#e5484d' : 'inherit';
+      el.innerHTML = el.dataset.big
+        ? ` · <b class="score" style="color:${color}">${lv.state === 'in' ? '● ' : ''}${lv.hg} - ${lv.ag}</b> <span class="muted">(${esc(lv.clock)})</span>`
+        : `<b class="score" style="color:${color};font-size:15px">${lv.hg} - ${lv.ag}</b> <span>${esc(lv.clock)}</span>`;
+    }
+  } catch { /* direct indisponible : on réessaie au prochain tour */ }
+  liveTimer = setTimeout(startLive, 30000);
+}
+window.addEventListener('hashchange', route);
+route();
