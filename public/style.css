@@ -56,7 +56,7 @@ nav{display:flex;gap:var(--s1);flex-wrap:wrap}
 nav a{display:inline-flex;align-items:center;gap:6px;color:var(--mut);padding:var(--s2) var(--s3);min-height:40px;border-radius:var(--r-sm);font-weight:500;transition:background-color .15s,color .15s}
 nav a:hover{background:var(--card2);color:var(--txt);text-decoration:none}
 nav a.on{background:var(--card2);color:var(--txt);box-shadow:inset 0 -2px 0 var(--acc)}
-nav .ic{display:none}nav .lb-s{display:none}
+nav .ic{display:none}
 .tools{margin-left:auto;display:flex;align-items:center;gap:var(--s2)}
 .seg-ctl{display:inline-flex;border:1px solid var(--line);border-radius:999px;background:var(--card2);padding:2px}
 .seg-ctl button{border:0;background:transparent;color:var(--mut);border-radius:999px;padding:5px 14px;font-weight:600;font-size:var(--fs-sm);min-height:32px;transition:background-color .15s,color .15s}
@@ -227,7 +227,7 @@ button.danger{background:var(--bad);border-color:var(--bad);color:#fff;font-weig
   nav{position:fixed;left:0;right:0;bottom:0;z-index:20;gap:0;flex-wrap:nowrap;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -2px 10px rgba(0,0,0,.12);padding:0 0 env(safe-area-inset-bottom)}
   nav a{flex:1 1 0;min-width:0;flex-direction:column;justify-content:center;gap:2px;min-height:var(--nav-h);padding:6px 2px;border-radius:0;font-size:11px;font-weight:600;text-align:center;white-space:nowrap}
   nav a.on{box-shadow:inset 0 3px 0 var(--acc);background:transparent;color:var(--acc-t)}
-  nav .ic{display:block}nav .lb-s{display:inline}nav .lb:has(+ .lb-s){display:none}
+  nav .ic{display:block}
   .mrow{grid-template-columns:1fr;gap:6px;padding:var(--s3);min-height:48px}
   .mrow .mtime{display:flex;gap:var(--s2);align-items:baseline;flex-wrap:wrap}.mrow .mtime b{display:inline}
   button,select,input:not([type=checkbox]):not([type=radio]){min-height:var(--tap)}
@@ -256,3 +256,18 @@ a.favlink:hover{border-color:var(--star)}
 .tsug[hidden]{display:none}
 .tsug button{text-align:left;background:none;border:0;display:flex;justify-content:space-between;gap:8px}
 .tsug button:hover,.tsug button:focus-visible{background:var(--card2)}
+
+/* Navigation à 4 entrées, en-tête de page, hub Analyses, encadré « À savoir », bienvenue */
+a.back{display:inline-flex;align-items:center;min-height:36px;margin:0 0 var(--s2);color:var(--mut);font-size:var(--fs-sm)}
+a.back:hover{color:var(--txt)}
+.ph-d{margin:2px 0 var(--s3);font-size:var(--fs-sm)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:var(--s3);margin:var(--s3) 0}
+a.tile{display:flex;flex-direction:column;gap:4px;padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--txt);text-decoration:none;min-height:var(--tap)}
+a.tile:hover{border-color:var(--acc)}
+@media (max-width:700px){.tiles{grid-template-columns:1fr 1fr;gap:var(--s2)}a.tile{padding:var(--s3)}a.tile .muted,a.tile small{font-size:12px}}
+a.tile .ic{width:26px;height:26px;fill:none;stroke:var(--acc);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pill.xb{font-size:11px;font-weight:600;vertical-align:middle}
+details.savoir{border-left:3px solid var(--warn);background:var(--note-bg);padding:var(--s2) var(--s3);border-radius:4px;margin:var(--s2) 0;font-size:var(--fs-sm);color:var(--note-tx)}
+details.savoir summary{cursor:pointer;font-weight:600}
+details.savoir div{margin-top:var(--s1)}
+.welcome ol{margin:var(--s2) 0;padding-left:var(--s5)}

@@ -23,7 +23,7 @@ async function pageFavoris() {
     <p class="small muted" style="margin:8px 0 0">Retirez un favori avec son étoile. Pour chaque équipe suivie : ses 3 prochains matchs et ses 3 derniers résultats ; pour chaque championnat suivi : les matchs les plus proches. Stockés dans ce navigateur (localStorage).</p></div>
   <h2>Prochains matchs</h2>${box(d.upcoming, 'Aucun match à venir connu pour vos favoris.')}
   <h2>Derniers résultats</h2>${box(d.recent, 'Aucun résultat récent pour vos favoris.')}
-  <p class="small muted">Les prédictions des matchs à venir sont des estimations d'un modèle simple qui ne bat pas le marché en moyenne.</p>`;
+  ${savoir(`Les prédictions des matchs à venir sont des estimations d'un modèle simple qui ne bat pas le marché en moyenne. Vos favoris restent dans ce navigateur uniquement.`)}`;
 }
 
 // ---------- Graphiques SVG (sans librairie) ----------
@@ -134,7 +134,7 @@ async function pageComparer(p) {
   <h2>Confrontations directes</h2>
   <div class="card">${d.h2h.length ? `<p class="small muted">${d.h2hSummary.n} match(s) dans les données chargées : ${esc(A.name)} ${d.h2hSummary.a} V · ${d.h2hSummary.draw} N · ${esc(B.name)} ${d.h2hSummary.b} V</p><div class="scroll"><table><tbody>${d.h2h.map(x => `<tr><td class="small muted">${dFr(x.date)}</td><td>${esc(x.home)}</td><td class="n"><a href="#/match/${enc(x.id)}">${x.hg} - ${x.ag}</a></td><td>${esc(x.away)}</td><td class="small muted">${esc((COMPS.find(c => c.code === x.comp) || {}).name || x.comp)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Aucune confrontation dans les données chargées.</p>'}</div>
   <h2>Derniers matchs</h2><div class="grid g2">${formTable(A)}${formTable(B)}</div>
-  <div class="note">La forme récente est un indicateur fragile : sur ${d.n} matchs, une série de bons ou de mauvais résultats vient souvent de la chance et ne se prolonge pas (retour vers la moyenne). Les cotes tiennent déjà compte de cette forme. Outil d'analyse, aucun gain garanti.</div>`;
+  ${savoir(`La forme récente est fragile : sur ${d.n} matchs, une série de bons ou de mauvais résultats vient souvent de la chance. Les cotes en tiennent déjà compte. Aucun gain garanti.`)}`;
 }
 
 // ---------- Historique public du modèle ----------
@@ -152,7 +152,6 @@ async function pageHistorique(p) {
       : diff > 0.01 ? 'Sur cette période, le modèle est moins précis que les cotes des bookmakers.' : diff < -0.01 ? 'Sur cette période, le modèle est un peu plus précis que les cotes : à confirmer sur de longues périodes, cela ne prouve pas un avantage durable.' : 'Sur cette période, le modèle est à peu près au niveau des cotes.';
   }
   $app.innerHTML = `<h1>Historique du modèle</h1>
-  <p class="muted">Ce que le modèle disait avant le match, et ce qui s'est passé. Matchs de championnat terminés, sans tri : réussites et échecs.</p>
   <div class="filters"><select id="hc" aria-label="Championnat"><option value="">Tous les championnats</option>${opts}</select>
     <span class="tabs row">${d.daysOptions.map(k => `<button type="button" data-d="${k}" class="${k === d.days ? 'on' : ''}">${per[k]}</button>`).join('')}</span>
     <span class="muted small">${dFr(d.from)} au ${dFr(d.to)}</span></div>
@@ -171,7 +170,7 @@ async function pageHistorique(p) {
     <td><span class="pill ${r.ok ? 'v' : 'd'}">${r.ok ? 'Juste' : 'Faux'}</span><div class="small muted">résultat : ${r.result === '1' ? 'domicile' : r.result === '2' ? 'extérieur' : 'nul'}</div></td></tr>`).join('') || '<tr><td class="muted">Aucun match.</td></tr>'}
   </tbody></table></div>
   ${d.total > d.rows.length ? `<p class="small muted">${d.rows.length} matchs affichés sur ${d.total} (les plus récents). Le récapitulatif porte sur les ${d.total}.</p>` : ''}
-  <div class="note"><b>Comment lire cette page.</b> Chaque prédiction est recalculée match par match avec uniquement les résultats connus avant la date du match (méthode « walk-forward » de la page <a href="#/fiabilite">Fiabilité</a>) : ce n'est pas un pronostic publié à l'époque, mais il n'utilise aucune donnée du futur. Les réglages généraux du modèle ont été choisis en regardant des saisons passées, ce qui peut le flatter légèrement. Le « bon favori » compte tous les matchs, y compris ceux à 40 % de chance : un favori à 45 % se trompe souvent, c'est normal. Les cotes ne sont disponibles que pour une partie des matchs. Aucun gain garanti.</div>`;
+  ${savoir(`Chaque prédiction est recalculée match par match avec les seuls résultats connus avant la rencontre (« walk-forward », voir <a href="#/fiabilite">Fiabilité du modèle</a>) : ce n'est pas un pronostic publié à l'époque, mais aucune donnée du futur n'est utilisée. Les réglages du modèle ont été choisis sur des saisons passées, ce qui peut le flatter. Un favori à 45 % se trompe souvent : c'est normal. Les cotes ne couvrent qu'une partie des matchs. Aucun gain garanti.`)}`;
   document.getElementById('hc').onchange = e => go({ comp: e.target.value });
   $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go({ days: b.dataset.d }));
 }
@@ -189,7 +188,6 @@ function alertsCardHtml() {
   const c = alertCfg(), last = lsGet('df.alertLast', null);
   const leagues = COMPS.filter(x => x.league);
   return `<details class="card" id="alerts" ${c.on ? 'open' : ''}><summary><b>Alertes value bets</b> <span class="pill ${c.on ? 'v' : ''}">${c.on ? 'activées' : 'désactivées'}</span></summary>
-    <div class="note">Rappel d'honnêteté : en moyenne, les value bets ne battent pas la cote de clôture (voir <a href="#/fiabilite">Fiabilité du modèle</a>). Une alerte signale un écart entre le modèle et une cote, qui peut être une simple erreur du modèle. Ce n'est pas un conseil de pari et rien n'est garanti.</div>
     <div class="row" style="margin:8px 0"><label class="small">Marge minimale <input id="al-min" type="number" min="3" max="30" step="1" value="${Math.round(c.min * 100)}" style="width:70px"> %</label>
       <span class="small muted">(entre 3 et 30 %, au-delà les marges sont jugées peu crédibles)</span></div>
     <div class="small muted" style="margin-bottom:4px">Championnats surveillés (aucun coché = tous) :</div>
