@@ -991,7 +991,7 @@ async function pageAujourdhui() {
   const cards = (live.length ? group(`<div class="ch"><span class="livebadge">EN DIRECT</span><span class="cnt">${live.length} match(s)</span></div>`, live, true) : '')
     + gl.map(([code, g]) => group(`<div class="ch">${favStar('comp', code)} ${compLogo(code, g.name)} <span>${esc(g.name)}</span><span class="cnt">${g.ms.length} match(s)</span></div>`, g.ms, false)).join('');
   $app.innerHTML = `<div class="dayhead"><h1>Accueil</h1><span class="muted small">${dFr(d.today)} · ${d.total} match(s) à jouer${only ? ' (filtre favoris actif)' : ''}</span></div>
-  ${welcomeHtml()}${limitBanner(bets)}<div class="filters">${favToggleBtn()}</div>
+  ${welcomeHtml()}${limitBanner(bets)}<a class="toplink" href="#/top"><b>Top du jour</b><span class="small muted">Paris les plus probables, meilleures cotes, buteurs et tendances</span><span aria-hidden="true">&rarr;</span></a><div class="filters">${favToggleBtn()}</div>
   ${savoir(`Les probabilités viennent d'un modèle simple qui ne bat pas le marché en moyenne. « Le plus sûr » veut dire « le plus probable », pas certain. Une marge positive peut être une erreur du modèle. Les étoiles mesurent la solidité des données, pas la chance de gagner. Aucun gain garanti.${help('etoiles')}`)}
     ${cards || empty(only ? 'Aucun match aujourd\'hui pour vos favoris (désactivez le filtre ou ajoutez des ★).' : 'Aucun match aujourd\'hui.')}
   ${favBlock}
@@ -1109,7 +1109,7 @@ function pageGuide() {
 const SUBTABS = { paris: [['paris', 'Suivi des paris'], ['fiabilite', 'Fiabilité du modèle'], ['historique', 'Historique du modèle']] };
 const PARENT = { accueil: 'accueil', favoris: 'accueil', matchs: 'matchs', match: 'matchs', paris: 'paris', fiabilite: 'paris', historique: 'paris', guide: 'guide',
   analyses: 'analyses', classements: 'analyses', comparer: 'analyses', equipes: 'analyses', equipe: 'analyses', buteurs: 'analyses', series: 'analyses', minutes: 'analyses',
-  evenements: 'analyses', value: 'analyses', combine: 'analyses', algorithmes: 'analyses', donnees: 'analyses' };
+  top: 'analyses', evenements: 'analyses', value: 'analyses', combine: 'analyses', algorithmes: 'analyses', donnees: 'analyses' };
 // Anciennes adresses -> nouvelles (le reste de l'adresse et les paramètres sont conservés).
 const REDIR = { aujourdhui: 'accueil', competitions: 'classements', outils: 'analyses' };
 // Titre de page : une phrase « à quoi ça sert » + repli du bouton Retour (null = page de premier niveau).
@@ -1118,6 +1118,7 @@ const PAGEMETA = {
   favoris: ['Les prochains matchs et derniers résultats des équipes et championnats que vous suivez.', '#/accueil'],
   matchs: ['Le calendrier et les résultats, par date et par championnat. Ouvrez un match pour voir son analyse.', null],
   match: ['Probabilités, verdict et statistiques de ce match.', '#/matchs'],
+  top: ['Les paris les plus probables, les meilleures cotes, les buteurs et les tendances des matchs à venir.', '#/analyses'],
   analyses: ['Classements, comparaisons et outils pour étudier les équipes et les matchs.', null],
   classements: ['Le classement de chaque championnat, calculé à partir des résultats.', '#/analyses'],
   comparer: ['Deux équipes côte à côte : forme récente et confrontations.', '#/analyses'],
@@ -1139,6 +1140,7 @@ const PAGEMETA = {
 };
 const IC = p => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${p}</svg>`;
 const TILES = [
+  ['top', 'Top du jour', 'Paris probables, meilleures cotes, buteurs et tendances des prochains matchs.', '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/>', 0],
   ['classements', 'Classements', 'Points, différence de buts et forme de chaque championnat.', '<path d="M5 21V9M12 21V3M19 21v-8"/>', 0],
   ['comparer', 'Comparer deux équipes', 'Forme et confrontations côte à côte.', '<path d="M8 3L4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"/>', 0],
   ['equipes', 'Équipes', 'Trouver une équipe et ouvrir sa fiche.', '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3 2.5-5 6-5s6 2 6 5M15 15c3 0 6 1.5 6 4.5"/>', 0],
@@ -1201,6 +1203,7 @@ async function route() {
     else if (seg[0] === 'equipes') await pageEquipes(p);
     else if (seg[0] === 'classements') await pageClassements(p);
     else if (seg[0] === 'buteurs') await pageButeurs(p);
+    else if (seg[0] === 'top') await pageTop(p);
     else if (seg[0] === 'value') await pageValue(p);
     else if (seg[0] === 'fiabilite') await pageFiabilite();
     else if (seg[0] === 'combine') await pageCombine();

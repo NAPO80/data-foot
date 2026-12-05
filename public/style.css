@@ -271,3 +271,13 @@ details.savoir{border-left:3px solid var(--warn);background:var(--note-bg);paddi
 details.savoir summary{cursor:pointer;font-weight:600}
 details.savoir div{margin-top:var(--s1)}
 .welcome ol{margin:var(--s2) 0;padding-left:var(--s5)}
+
+/* Top du jour */
+a.toplink{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;padding:var(--s3) var(--s4);margin:var(--s2) 0 var(--s3);border:1px solid var(--acc);border-radius:var(--r);background:var(--card);color:var(--txt);text-decoration:none}
+a.toplink b{font-size:var(--fs-lg,1.05rem)}a.toplink span:last-child{margin-left:auto;color:var(--acc)}a.toplink:hover{background:var(--card2)}
+.tcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:var(--gap);margin:var(--s2) 0 var(--s4)}
+a.tcard{display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--txt);text-decoration:none;min-width:0}
+a.tcard:hover{border-color:var(--acc)}
+.tc-b{display:flex;flex-direction:column;gap:6px}.tc-n{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+ul.tc-s{margin:0;padding-left:18px;font-size:var(--fs-sm)}
+@media (max-width:700px){.tcards{grid-template-columns:1fr}}

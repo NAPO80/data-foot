@@ -646,4 +646,62 @@ t('API /api/today?all=1 : liste complète des value bets pour les alertes', () =
   for (const v of b.value) assert.ok(v.id && v.market && v.edge >= 0.03 && v.edge <= 0.30);
 });
 
+// ---------- Top du jour (lib/top.js, /api/top) ----------
+const Top = require('../lib/top');
+const topPred = (o = {}) => ({ p1: 0.5, pX: 0.25, p2: 0.25, over15: 0.8, over25: 0.5, under25: 0.5, btts: 0.5, bttsNo: 0.5, ...o });
+t('Top : seuils des paris sûrs (proba >= 65 %, cote >= 1,25 quand elle existe)', () => {
+  const m = { id: 'a', home: 'A', away: 'B', odds: { h: 1.2, d: 4, a: 8, o: 1.9, u: 1.9 } };
+  const ks = pr => Top.safeOf(m, pr).map(x => x.market);
+  assert.ok(!ks(topPred({ p1: 0.70, pX: 0.2, p2: 0.1 })).includes('1'), 'cote 1,20 < 1,25 : exclu');
+  m.odds.h = 1.25; assert.ok(ks(topPred({ p1: 0.70, pX: 0.2, p2: 0.1 })).includes('1'), 'cote 1,25 : gardé');
+  assert.ok(!ks(topPred({ p1: 0.649, pX: 0.2, p2: 0.151 })).includes('1'), 'proba 64,9 % : exclu');
+  assert.ok(ks(topPred({ p1: 0.65, pX: 0.2, p2: 0.15 })).includes('1'), 'proba 65 % : gardé');
+  const dc = Top.safeOf({ ...m, odds: null }, topPred({ p1: 0.5, pX: 0.2, p2: 0.3 }));
+  assert.deepStrictEqual(dc.map(x => x.market).sort(), ['1N'], 'sans cote : cote estimée 0,94/p ; 12 (80 %) et +1,5 (≈ 1,1) exclus');
+  assert.ok(dc.every(x => x.odd == null && Math.abs(x.fair - 1 / x.p) < 1e-9));
+});
+t('Top : formule buteur 1 - exp(-lambda x part x 0,9), part = buts / (buts équipe + 5) plafonnée à 0,6', () => {
+  const r = Top.scorerProb(1.5, 6, 20); near(r.part, 6 / 25); near(r.p, 1 - Math.exp(-1.5 * (6 / 25) * 0.9)); near(r.fair, 1 / r.p);
+  const c = Top.scorerProb(2, 20, 20); near(c.part, 0.6); near(c.p, 1 - Math.exp(-2 * 0.6 * 0.9));
+  assert.strictEqual(Top.scorerProb(1.5, 0, 20), null); assert.strictEqual(Top.scorerProb(1.5, 3, 0), null);
+});
+t('Top : combiné sans doublon de match, probabilité jointe et cote', () => {
+  const rows = [{ id: 'm1', p: 0.9, odd: 1.3, fair: 1.11 }, { id: 'm1', p: 0.88, odd: null, fair: 1.14 }, { id: 'm2', p: 0.85, odd: null, fair: 1.18 }, { id: 'm3', p: 0.8, odd: 1.4, fair: 1.25 }];
+  const c = Top.pickCombo(rows);
+  assert.deepStrictEqual(c.legs.map(l => l.id), ['m1', 'm2', 'm3']); assert.strictEqual(new Set(c.legs.map(l => l.id)).size, c.legs.length);
+  near(c.p, 0.9 * 0.85 * 0.8); near(c.odd, 1.3 * 1.18 * 1.4); near(c.fair, 1 / c.p); assert.strictEqual(c.estimated, true);
+  assert.strictEqual(Top.pickCombo([{ id: 'x', p: 0.9, fair: 1.1 }, { id: 'x', p: 0.8, fair: 1.25 }]), null, 'un seul match : pas de combiné');
+  assert.strictEqual(Top.pickCombo([{ id: 'a', p: 0.66, fair: 1.5 }, { id: 'b', p: 0.66, fair: 1.5 }, { id: 'c', p: 0.66, fair: 1.5 }]).legs.length, 2, '3e jambe refusée sous 40 % de probabilité jointe');
+});
+t('Top : tendances gardées seulement si le modèle est d\'accord (>= 55 %)', () => {
+  const mk = (res, gh = 2, ga = 1) => res.map((r, i) => ({ comp: 'E0', season: '2526', home: 'A', away: 'X' + i, hg: r ? 3 : 0, ag: r ? 1 : 0 }));
+  const hot = mk([1, 1, 1, 1, 1, 1, 1, 1]);   // A a joué +2,5 buts 8 fois de suite
+  const m = { id: 'a', home: 'A', away: 'B' }, listOf = tm => (tm === 'A' ? hot : []);
+  const has = rows => rows.some(r => r.market === 'O2.5');
+  assert.ok(has(Top.trendsOf(m, topPred({ over25: 0.60, under25: 0.40 }), listOf, {})), 'modèle d\'accord : gardé');
+  assert.ok(!has(Top.trendsOf(m, topPred({ over25: 0.54, under25: 0.46 }), listOf, {})), 'modèle à 54 % : écarté');
+  const r = Top.trendsOf(m, topPred({ over25: 0.60, under25: 0.40 }), listOf, {}).find(x => x.market === 'O2.5');
+  assert.strictEqual(r.series[0].run, 8);
+  // 6 sur 7 sans série de 4 : gardé ; 5 sur 7 : écarté
+  const O25 = require('../lib/series').BY_ID.get('o25');
+  const sixOf7 = mk([1, 1, 1, 0, 1, 1, 1]), fiveOf7 = mk([1, 0, 1, 0, 1, 1, 1]);   // du plus ancien au plus récent
+  const t6 = Top.trendOf(sixOf7, O25, 'A', {}); assert.deepStrictEqual([t6.run, t6.k, t6.n], [3, 6, 7]); assert.ok(Top.trendKept(t6));
+  assert.ok(Top.trendKept({ run: 0, k: 6, n: 7 }) && !Top.trendKept({ run: 3, k: 5, n: 7 }) && Top.trendKept({ run: 4, k: 4, n: 4 }));
+  assert.ok(!Top.trendKept(Top.trendOf(fiveOf7, O25, 'A', {})));
+});
+t('API /api/top : structure, seuils respectés, pas de doublon dans le combiné', () => {
+  for (const days of ['1', '3', 'x', '9']) {
+    const r = handle('GET', '/api/top', { days }).json;
+    assert.ok(r.dates.length >= 1 && r.dates.length <= 3);
+    assert.ok(r.safe.length <= 10 && r.value.length <= 10 && r.trends.length <= 10);
+    for (const s of r.safe) { assert.ok(s.p >= 0.65); assert.ok(s.odd == null || s.odd >= 1.25); }
+    for (let i = 1; i < r.safe.length; i++) assert.ok(r.safe[i - 1].p >= r.safe[i].p);
+    for (const v of r.value) assert.ok(v.edge >= 0.03 && v.edge <= 0.30);
+    for (const x of r.trends) assert.ok(x.p >= 0.55 && x.series.length >= 1);
+    for (const p of r.scorers) { assert.ok(p.part <= 0.6 + 1e-9); near(p.p, 1 - Math.exp(-p.lambda * p.part * 0.9)); }
+    if (r.combo) { const ids = r.combo.legs.map(l => l.id); assert.strictEqual(new Set(ids).size, ids.length); assert.ok(ids.length >= 2 && ids.length <= 3); }
+  }
+  assert.strictEqual(handle('GET', '/api/top', { from: '1' }).json.dates.length, 1);
+});
+
 console.log(`\n${n} tests OK`);
