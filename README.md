@@ -90,3 +90,9 @@ Les noms d'équipes sont rapprochés entre sources par une table d'alias (`lib/a
 - `data/` : cache et données locales (ignoré par Git).
 - `npm run rebuild` : reconstruit les matchs depuis le cache sans télécharger.
 - `scripts/update.js`, `scripts/test.js` (`npm test`) : mise à jour en ligne de commande et tests de la logique.
+
+## Lot 3 : analyses
+- `npm run evaluate` : évaluation walk-forward (log-loss, Brier) de l'ancien modèle, de ses variantes (demi-vie, Dixon-Coles, Elo) et des cotes. Le modèle par défaut n'a pas été remplacé : aucune variante ne baisse nettement la log-loss.
+- Page Outils > Fiabilité (`#/fiabilite`, `/api/calibration`, cache `data/calibration.json` recalculé au rebuild).
+- Outils > Combiné (`#/combine`, `POST /api/combo`) ; mise conseillée = Kelly 1/4 plafonné à 2 % de la bankroll active.
+- Fiche match, onglet Prono : bloc « Corners & cartons » (≥ 6 matchs avec stats par équipe) et Elo interne.

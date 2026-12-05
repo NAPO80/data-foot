@@ -8,7 +8,8 @@
     "start": "node server.js",
     "update": "node scripts/update.js",
     "rebuild": "node scripts/rebuild.js",
-    "test": "node scripts/test.js"
+    "test": "node scripts/test.js",
+    "evaluate": "node scripts/evaluate.js"
   },
   "engines": { "node": ">=18" },
   "license": "UNLICENSED"

@@ -41,7 +41,23 @@ const hasFavs = () => { const f = favs(); return f.comp.length + f.team.length >
 const favMatch = m => { const f = favs(); return f.comp.includes(m.comp) || f.team.includes(m.home) || f.team.includes(m.away); };
 const favToggleBtn = () => `<button type="button" class="favtoggle ${favOnly() ? 'on' : ''}" id="favonly" aria-pressed="${favOnly()}">★ Favoris</button>`;
 const favEmpty = '<p class="muted" style="padding:14px">Aucun match pour vos favoris. Ajoutez des ★ sur une compétition ou une équipe (ou désactivez le filtre).</p>';
+// Combiné : sélections { id, market, label } en localStorage ; probas et cotes relues par le serveur (/api/combo).
+const comboGet = () => { const c = lsGet('df.combo', []); return Array.isArray(c) ? c.filter(x => x && x.id && x.market) : []; };
+const comboBtn = (m, market, label) => `<button type="button" class="sm" data-combo="${esc(m.id)}" data-market="${esc(market)}" data-label="${esc(label || `${m.home} - ${m.away}`)}" title="Ajouter au combiné">+ combiné</button>`;
+const stakeCell = v => (v.stake != null ? `<b>${money(v.stake)}</b><div class="small muted">Kelly 1/4${v.stakeCapped ? ', plafonné à 2 %' : ''}</div>` : '<span class="muted">–</span>');
 document.addEventListener('click', e => {
+  const cb = e.target.closest && e.target.closest('[data-combo]');
+  if (cb) {
+    e.preventDefault(); e.stopPropagation();
+    const c = comboGet(), id = cb.dataset.combo;
+    const same = c.find(x => x.id === id);
+    if (same && same.market === cb.dataset.market) return notify('Déjà dans le combiné');
+    if (same) return notify('Un seul pari par match : deux sélections du même match ne sont pas indépendantes.');
+    if (c.length >= 12) return notify('12 sélections maximum');
+    c.push({ id, market: cb.dataset.market, label: cb.dataset.label });
+    lsSet('df.combo', c); notify(`Ajouté au combiné (${c.length})`);
+    return;
+  }
   const b = e.target.closest && e.target.closest('[data-fav]');
   if (b) {
     e.preventDefault();
@@ -110,14 +126,14 @@ async function pageClassements(p) {
   const rows = d.table.map(r => `<tr>
     <td class="n" style="border-left:3px solid ${zone(r) || 'transparent'}">${r.rank}</td><td>${teamLink(r.team)}</td>
     <td class="n">${r.p}</td><td class="n">${r.w}</td><td class="n">${r.d}</td><td class="n">${r.l}</td>
-    <td class="n">${r.gf}</td><td class="n">${r.ga}</td><td class="n">${sign(r.gd)}</td><td class="n"><b>${r.pts}</b></td>
+    <td class="n">${r.gf}</td><td class="n">${r.ga}</td><td class="n">${sign(r.gd)}</td><td class="n"><b>${r.pts}</b></td><td class="n muted" title="Elo interne">${r.elo ?? '–'}</td>
     <td class="small muted n">${r.hw}-${r.hd}-${r.hl}</td><td class="small muted n">${r.aw}-${r.ad}-${r.al}</td>
     <td><span class="row" style="gap:2px">${r.form.map(resPill).join('')}</span></td></tr>`).join('');
   $app.innerHTML = `<h1>Classements</h1>
   <div class="filters"><select id="sc">${opts}</select><select id="ss">${sOpts}</select>${favStar('comp', comp)}<span class="muted small">${d.played} match(s) joué(s)${d.cup ? ' · phase de ligue' : ''}</span></div>
   <div class="card" style="padding:0;overflow-x:auto"><table><thead><tr>
-    <th>#</th><th>Équipe</th><th class="n">J</th><th class="n">G</th><th class="n">N</th><th class="n">P</th><th class="n">BP</th><th class="n">BC</th><th class="n">Diff</th><th class="n">Pts</th><th class="n" title="Victoires-nuls-défaites à domicile">Dom.</th><th class="n" title="Victoires-nuls-défaites à l'extérieur">Ext.</th><th>Forme</th>
-  </tr></thead><tbody>${rows || '<tr><td colspan="13" class="muted">Aucun match joué.</td></tr>'}</tbody></table></div>
+    <th>#</th><th>Équipe</th><th class="n">J</th><th class="n">G</th><th class="n">N</th><th class="n">P</th><th class="n">BP</th><th class="n">BC</th><th class="n">Diff</th><th class="n">Pts</th><th class="n" title="Elo interne, comparable dans la même ligue seulement">Elo</th><th class="n" title="Victoires-nuls-défaites à domicile">Dom.</th><th class="n" title="Victoires-nuls-défaites à l'extérieur">Ext.</th><th>Forme</th>
+  </tr></thead><tbody>${rows || '<tr><td colspan="14" class="muted">Aucun match joué.</td></tr>'}</tbody></table></div>
   <p class="small muted">Calculé à partir des résultats chargés (3 pts la victoire). Départage : points, différence de buts, buts marqués. Les retraits de points sur décision administrative ne sont pas pris en compte.${d.cup ? ' Couleurs : vert = 8es de finale directs, orange = barrages, rouge = éliminé.' : ''}</p>`;
   const go = o => { location.hash = '#/classements?' + new URLSearchParams({ comp, ...o }); };
   document.getElementById('sc').onchange = e => go({ comp: e.target.value });
@@ -237,11 +253,21 @@ async function pageMatch(id) {
   let valueHtml = '';
   if (d.value.length) {
     const best = Object.fromEntries(d.valueBest.map(v => [v.market, v]));
-    valueHtml = `<h2>Cotes et marges (value bets)</h2><div class="card scroll"><table><thead><tr><th>Marché</th><th class="n">Proba modèle</th><th class="n">Cote (moy.)</th><th class="n">Proba implicite</th><th class="n">Marge</th><th class="n">Meilleure cote</th><th></th></tr></thead><tbody>
-    ${d.value.map(v => `<tr><td>${esc(v.label)}</td><td class="n">${pc(v.p, 1)}</td><td class="n">${f1(v.odd)}</td><td class="n">${pc(v.implied, 1)}</td><td class="n ${v.edge >= 0.05 ? 'pos' : v.edge < 0 ? 'neg' : ''}">${v.edge >= 0 ? '+' : ''}${pc(v.edge, 1)}</td><td class="n">${best[v.market] ? f1(best[v.market].odd) : '–'}</td>
-      <td><button class="sm" data-add="${esc(v.market)}" data-odd="${v.odd}">+ pari</button></td></tr>`).join('')}</tbody></table>
-    <p class="small muted">Une marge positive signifie seulement que le modèle estime une probabilité supérieure à celle des cotes. Le modèle est simple et peut se tromper : outil d'analyse, aucun gain garanti.</p></div>`;
+    valueHtml = `<h2>Cotes et marges (value bets)</h2><div class="card scroll"><table><thead><tr><th>Marché</th><th class="n">Proba modèle</th><th class="n">Cote (moy.)</th><th class="n">Proba implicite</th><th class="n">Marge</th><th class="n">Meilleure cote</th><th class="n" title="Kelly 1/4, plafonnée à 2 % de la bankroll active">Mise conseillée</th><th></th></tr></thead><tbody>
+    ${d.value.map(v => `<tr><td>${esc(v.label)}</td><td class="n">${pc(v.p, 1)}</td><td class="n">${f1(v.odd)}</td><td class="n">${pc(v.implied, 1)}</td><td class="n ${v.edge >= 0.05 ? 'pos' : v.edge < 0 ? 'neg' : ''}">${v.edge >= 0 ? '+' : ''}${pc(v.edge, 1)}</td><td class="n">${best[v.market] ? f1(best[v.market].odd) : '–'}</td><td class="n">${stakeCell(v)}</td>
+      <td><button class="sm" data-add="${esc(v.market)}" data-odd="${v.odd}">+ pari</button> ${m.status === 'FINISHED' ? '' : comboBtn(m, v.market, `${m.home} - ${m.away} : ${v.label}`)}</td></tr>`).join('')}</tbody></table>
+    <p class="small muted">Une marge positive signifie seulement que le modèle estime une probabilité supérieure à celle des cotes. Le modèle est simple et peut se tromper : outil d'analyse, aucun gain garanti.</p>
+    <p class="small muted">Mise conseillée = bankroll active${d.bankroll ? ` (« ${esc(d.bankroll.name)} », ${money(d.bankroll.amount)})` : ''} x 1/4 de Kelly, plafonnée à 2 %, uniquement si la marge est positive.</p></div>`;
   } else if (m.status !== 'FINISHED') valueHtml = '<p class="small muted">Pas de cotes disponibles pour ce match (football-data.co.uk ne publie les cotes que pour la semaine à venir des grands championnats).</p>';
+
+  let ccHtml = '';
+  if (m.status !== 'FINISHED') {
+    const cc = d.cornersCards, ft = x => (x == null ? '–' : f1(x, 1));
+    const lines = (st, name) => st && st.lines ? `<table><thead><tr><th>${name}</th><th class="n">Proba</th><th class="n">Cote juste</th></tr></thead><tbody>${st.lines.map(l => `<tr><td>+${String(l.line).replace('.', ',')}</td><td class="n">${pc(l.over, 0)}</td><td class="n muted">${f1(l.fairOver)}</td></tr><tr><td>-${String(l.line).replace('.', ',')}</td><td class="n">${pc(l.under, 0)}</td><td class="n muted">${f1(l.fairUnder)}</td></tr>`).join('')}</tbody></table>` : '';
+    const blk = (st, name, unit) => st ? `<div class="card"><b>${name}</b><div class="kpi">${ft(st.total)}<small>${unit} attendus (${esc(m.home)} ${ft(st.home)} · ${esc(m.away)} ${ft(st.away)})</small></div>${lines(st, 'Ligne')}<p class="small muted">Base : ${st.nHome} matchs à domicile, ${st.nAway} à l'extérieur.</p></div>` : '';
+    ccHtml = `<h2>Corners & cartons</h2>` + (cc ? `<div class="grid g3">${blk(cc.corners, 'Corners', 'corners')}${blk(cc.yellow, 'Cartons jaunes', 'cartons')}${cc.sot ? `<div class="card"><b>Tirs cadrés</b><div class="kpi">${ft(cc.sot.total)}<small>attendus (${esc(m.home)} ${ft(cc.sot.home)} · ${esc(m.away)} ${ft(cc.sot.away)})</small></div><p class="small muted">Base : ${cc.sot.nHome} / ${cc.sot.nAway} matchs.</p></div>` : ''}</div>
+    <p class="small muted">Moyenne de chaque équipe pour / contre à domicile ou à l'extérieur (saison en cours, complétée par la précédente), puis loi de Poisson sur le total. Pas de cotes pour ces marchés : cote juste = 1 / probabilité. Indicatif.</p>` : '<p class="small muted">Données insuffisantes : il faut au moins 6 matchs avec statistiques pour chaque équipe (domicile / extérieur). Pas de corners ni de cartons pour cette compétition ou ces équipes.</p>');
+  }
 
   let htHtml = '';
   const h = d.htPred;
@@ -268,11 +294,12 @@ async function pageMatch(id) {
   const hh = hs.home, aa = as.away;
   const defTab = m.live ? 'stats' : 'prono';
   const eh = d.elo.home, ea = d.elo.away;
+  const eloHtml = eh.internal != null || ea.internal != null ? `<p class="small muted">Elo interne : ${esc(m.home)} ${eh.internal ?? '–'} · ${esc(m.away)} ${ea.internal ?? '–'} (calculé sur l'historique, avantage domicile inclus ; comparable dans la même ligue seulement). Affiché à titre indicatif : il n'améliore pas les prévisions du modèle.</p>` : '';
   $app.innerHTML = `<h1>${teamLink(m.home)} <span class="muted">vs</span> ${teamLink(m.away)}</h1>
   <p class="muted">${esc(m.compName)}${d.round ? ' · ' + esc(d.round) : ''} · ${dFr(m.date)} ${esc(m.time || '')} ${m.status === 'FINISHED' ? '' : relBadge(d.rel)} ${m.status === 'FINISHED' ? `· <b class="score">Résultat : ${m.hg} - ${m.ag}</b>` : `<span data-live="${esc(m.id)}" data-big="1"></span>`}</p>
   ${m.status === 'FINISHED' ? '' : `<div data-live-ev="${esc(m.id)}" data-big="1" data-home="${esc(m.home)}" data-away="${esc(m.away)}"></div>`}
   <div class="tabs row mtabs" role="tablist">${MT_TABS.map(([k, l]) => `<button type="button" data-mt="${k}" class="${k === defTab ? 'on' : ''}">${l}</button>`).join('')}</div>
-  <div class="mpanel" data-p="prono" ${defTab === 'prono' ? '' : 'hidden'}>${predHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile"></div>' : ''}</div>
+  <div class="mpanel" data-p="prono" ${defTab === 'prono' ? '' : 'hidden'}>${predHtml}${eloHtml}${ccHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile"></div>' : ''}</div>
   <div class="mpanel" data-p="stats" ${defTab === 'stats' ? '' : 'hidden'}><div id="lstats"></div>${lsHtml}
   <h2>Comparaison des équipes</h2>
   <div class="card scroll"><table><thead><tr><th class="n">${esc(m.home)} (domicile)</th><th></th><th class="n">${esc(m.away)} (extérieur)</th></tr></thead><tbody>
@@ -360,9 +387,9 @@ async function pageValue(p) {
   const d = await j(`/api/value?min=${min}`);
   $app.innerHTML = `<h1>Value bets</h1>
   <div class="note">Écart entre la probabilité du modèle et la cote moyenne du marché. Ce n'est pas un gain garanti : un écart peut simplement venir d'une erreur du modèle (blessures, compositions, etc. ne sont pas pris en compte). Outil d'analyse uniquement.</div>
-  <div class="filters"><label class="small muted">Marge minimale</label><select id="mn">${['0.03', '0.05', '0.10', '0.15'].map(v => `<option value="${v}" ${v === min ? 'selected' : ''}>${v * 100} %</option>`).join('')}</select><span class="muted small">${d.total} résultat(s)</span></div>
-  <div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th>Marché</th><th class="n">Proba modèle</th><th class="n">Cote</th><th class="n">Cote juste</th><th class="n">Marge</th><th class="n" title="Profit moyen par unité misée sur des matchs passés aux cotes similaires (même championnat, ±7 %)">ROI historique (cotes similaires)</th></tr></thead><tbody>
-  ${d.rows.map(r => `<tr><td class="small muted">${dFr(r.date)}</td><td><a href="#/match/${enc(r.id)}">${esc(r.home)} - ${esc(r.away)}</a><div class="small muted">${esc(r.compName)}</div></td><td>${esc(r.label)}</td><td class="n">${pc(r.p, 1)}</td><td class="n">${f1(r.odd)}</td><td class="n">${f1(r.fair)}</td><td class="n pos">+${pc(r.edge, 1)}</td><td class="n">${r.hist ? `<span class="${r.hist.roi >= 0 ? 'pos' : 'neg'}">${r.hist.roi >= 0 ? '+' : ''}${pc(r.hist.roi, 1)}</span><div class="small muted">n = ${r.hist.n}${r.hist.n < 30 ? ' (faible)' : ''}</div>` : '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Aucun écart à ce seuil (ou pas de cotes : mettez à jour les données).</td></tr>'}</tbody></table></div>`;
+  <div class="filters"><label class="small muted">Marge minimale</label><select id="mn">${['0.03', '0.05', '0.10', '0.15'].map(v => `<option value="${v}" ${v === min ? 'selected' : ''}>${v * 100} %</option>`).join('')}</select><span class="muted small">${d.total} résultat(s) · mise conseillée sur la bankroll « ${esc(d.bankroll.name)} » (${money(d.bankroll.amount)}), Kelly 1/4 plafonné à 2 %</span></div>
+  <div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th>Marché</th><th class="n">Proba modèle</th><th class="n">Cote</th><th class="n">Cote juste</th><th class="n">Marge</th><th class="n" title="Kelly 1/4, plafonnée à 2 % de la bankroll active">Mise conseillée</th><th class="n" title="Profit moyen par unité misée sur des matchs passés aux cotes similaires (même championnat, ±7 %)">ROI historique (cotes similaires)</th><th></th></tr></thead><tbody>
+  ${d.rows.map(r => `<tr><td class="small muted">${dFr(r.date)}</td><td><a href="#/match/${enc(r.id)}">${esc(r.home)} - ${esc(r.away)}</a><div class="small muted">${esc(r.compName)}</div></td><td>${esc(r.label)}</td><td class="n">${pc(r.p, 1)}</td><td class="n">${f1(r.odd)}</td><td class="n">${f1(r.fair)}</td><td class="n pos">+${pc(r.edge, 1)}</td><td class="n">${stakeCell(r)}</td><td class="n">${r.hist ? `<span class="${r.hist.roi >= 0 ? 'pos' : 'neg'}">${r.hist.roi >= 0 ? '+' : ''}${pc(r.hist.roi, 1)}</span><div class="small muted">n = ${r.hist.n}${r.hist.n < 30 ? ' (faible)' : ''}</div>` : '<span class="muted">–</span>'}</td><td>${comboBtn(r, r.market, `${r.home} - ${r.away} : ${r.label}`)}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">Aucun écart à ce seuil (ou pas de cotes : mettez à jour les données).</td></tr>'}</tbody></table></div>`;
   document.getElementById('mn').onchange = e => { location.hash = '#/value?min=' + e.target.value; };
 }
 
@@ -636,7 +663,7 @@ async function pageAujourdhui() {
   const sub = x => `<a class="mrow" href="#/match/${enc(x.id)}" style="color:inherit;text-decoration:none">
     <div class="small muted">${esc(x.time || '')}<br><span data-live="${esc(x.id)}"></span></div>
     <div><div class="teams">${esc(x.home)} <span class="muted">vs</span> ${esc(x.away)}</div><div class="small muted">${esc(x.compName)} ${relBadge(x.rel)}</div></div>`;
-  const valueRow = x => sub(x) + `<div><b>${esc(x.label)}</b> <span class="pill v">marge +${pc(x.edge, 1)}</span><div class="small muted">Proba ${pc(x.p, 1)} · cote ${f1(x.odd)} · cote juste ${f1(x.fair)}</div></div></a>`;
+  const valueRow = x => sub(x) + `<div><b>${esc(x.label)}</b> <span class="pill v">marge +${pc(x.edge, 1)}</span><div class="small muted">Proba ${pc(x.p, 1)} · cote ${f1(x.odd)} · cote juste ${f1(x.fair)}</div>${x.stake != null ? `<div class="small">Mise conseillée <b>${money(x.stake)}</b> <span class="muted">(Kelly 1/4)</span></div>` : ''}${comboBtn(x, x.market, `${x.home} - ${x.away} : ${x.label}`)}</div></a>`;
   const safeRow = x => sub(x) + `<div><b>${esc(x.label)}</b> <span class="pill v">${pc(x.p)}</span><div class="small muted">Cote juste ${f1(x.fair)}</div></div></a>`;
   $app.innerHTML = `<h1>Aujourd'hui <span class="muted small">${dFr(d.today)}</span></h1>
   <div class="filters">${favToggleBtn()}<span class="muted small">${d.total} match(s) aujourd'hui${only ? ' (filtre favoris actif)' : ''}</span></div>
@@ -647,13 +674,82 @@ async function pageAujourdhui() {
   <p class="small muted">Pari le plus probable selon le modèle (1, N, 2, plus de 1,5 but, les deux marquent), équipes avec au moins 10 matchs analysés. Probable ne veut pas dire sûr : outil d'analyse uniquement.</p>`;
 }
 
+// ---------- Fiabilité du modèle ----------
+// Graphique de calibration : points = fréquence réelle par tranche, diagonale = calibration parfaite, taille = nombre de matchs.
+function calibSvg(bins) {
+  const W = 300, H = 300, P = 30, x = v => P + v * (W - 2 * P), y = v => H - P - v * (H - 2 * P);
+  const grid = [0, 0.2, 0.4, 0.6, 0.8, 1].map(v => `<line x1="${x(v)}" y1="${y(0)}" x2="${x(v)}" y2="${y(1)}" stroke="#2a3441"/><line x1="${x(0)}" y1="${y(v)}" x2="${x(1)}" y2="${y(v)}" stroke="#2a3441"/><text x="${x(v)}" y="${H - 12}" fill="#8b98a8" font-size="10" text-anchor="middle">${Math.round(v * 100)}</text><text x="${P - 6}" y="${y(v) + 3}" fill="#8b98a8" font-size="10" text-anchor="end">${Math.round(v * 100)}</text>`).join('');
+  const maxN = Math.max(1, ...bins.map(b => b.n));
+  const pts = bins.map(b => `<circle cx="${x(b.avgP)}" cy="${y(b.freq)}" r="${3 + 6 * Math.sqrt(b.n / maxN)}" fill="#4cc38a" fill-opacity=".75"><title>annoncé ${pc(b.avgP, 1)} · réel ${pc(b.freq, 1)} · ${b.n} matchs</title></circle>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:320px" role="img" aria-label="Probabilité annoncée (horizontal) contre fréquence réelle (vertical)">${grid}<line x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}" stroke="#e8b04b" stroke-dasharray="4 3"/>${pts}<text x="${W / 2}" y="${H - 1}" fill="#8b98a8" font-size="10" text-anchor="middle">probabilité annoncée (%)</text><text x="9" y="${H / 2}" fill="#8b98a8" font-size="10" text-anchor="middle" transform="rotate(-90 9 ${H / 2})">fréquence réelle (%)</text></svg>`;
+}
+const calibBlock = (title, bins) => `<div class="card"><b>${title}</b><div style="margin-top:8px;display:grid;gap:10px"><div style="text-align:center">${calibSvg(bins)}</div>
+  <div class="scroll"><table><thead><tr><th>Tranche</th><th class="n">Annoncé</th><th class="n">Réel</th><th class="n">Matchs</th></tr></thead><tbody>${bins.map(b => `<tr><td>${Math.round(b.from * 100)}-${Math.round(b.to * 100)} %</td><td class="n">${pc(b.avgP, 1)}</td><td class="n ${Math.abs(b.freq - b.avgP) > 0.05 && b.n >= 100 ? 'neg' : ''}">${pc(b.freq, 1)}</td><td class="n muted">${b.n}</td></tr>`).join('')}</tbody></table></div></div></div>`;
+async function pageFiabilite() {
+  const d = await j('/api/calibration');
+  const cmpRow = (label, c) => { const diff = c.model.logLoss != null && c.market.logLoss != null ? c.model.logLoss - c.market.logLoss : null;
+    return `<tr><td>${esc(label)}</td><td class="n muted">${c.nOdds}</td><td class="n">${f1(c.model.logLoss, 3)}</td><td class="n">${f1(c.market.logLoss, 3)}</td><td class="n">${f1(c.model.brier, 3)}</td><td class="n">${f1(c.market.brier, 3)}</td><td class="n ${diff == null ? '' : diff > 0 ? 'neg' : 'pos'}">${diff == null ? '–' : (diff > 0 ? '+' : '') + diff.toFixed(3)}</td></tr>`; };
+  const g = d.compare.global;
+  $app.innerHTML = `<h1>Le modèle a-t-il raison ?</h1>
+  <div class="note"><b>Conclusion.</b> ${esc(d.conclusion)}</div>
+  <p class="small muted">${d.n} matchs de championnat terminés (saisons ${esc(d.seasons.join(', '))}), prédits en walk-forward : chaque match n'utilise que les matchs strictement antérieurs. Calculé le ${new Date(d.at).toLocaleString('fr-FR')}, recalculé à chaque mise à jour des données.</p>
+  <h2>Calibration</h2>
+  <p class="small muted">Si le modèle annonce 40 %, l'évènement doit arriver environ 4 fois sur 10. Les points proches de la diagonale (pointillés) indiquent une bonne calibration ; la taille des points reflète le nombre de matchs.</p>
+  <div class="grid g2">${calibBlock('1 / N / 2 (toutes issues)', d.calibration.x12)}${calibBlock('Plus de 2,5 buts', d.calibration.over25)}</div>
+  <details><summary class="small">Détail par issue (victoire dom., nul, victoire ext.)</summary><div class="grid g3">${calibBlock('Victoire domicile', d.calibration['1'])}${calibBlock('Match nul', d.calibration.N)}${calibBlock('Victoire extérieur', d.calibration['2'])}</div></details>
+  <h2>Modèle contre cotes des bookmakers (1N2)</h2>
+  <div class="card scroll"><table><thead><tr><th></th><th class="n">Matchs</th><th class="n">Log-loss modèle</th><th class="n">Log-loss cotes</th><th class="n">Brier modèle</th><th class="n">Brier cotes</th><th class="n" title="Positif = le modèle est moins précis que les cotes">Écart log-loss</th></tr></thead><tbody>
+  ${cmpRow('Global', g)}${d.compare.byComp.map(c => cmpRow(c.name, c)).join('')}</tbody></table>
+  <p class="small muted">Plus c'est bas, mieux c'est. Cotes moyennes du marché, marge du bookmaker retirée. ${g.ouModel ? `Plus/moins 2,5 buts (global, ${g.nOU} matchs) : log-loss ${f1(g.ouModel.logLoss, 3)} (modèle) contre ${f1(g.ouMarket.logLoss, 3)} (cotes) ; 0,693 = pile ou face.` : ''}</p></div>
+  <h2>Value bets passés</h2>
+  <div class="card scroll"><table><thead><tr><th>Marge minimale</th><th class="n">Paris</th><th class="n">Gagnés</th><th class="n">Profit (mise 1)</th><th class="n">ROI</th></tr></thead><tbody>
+  ${d.value.map(v => `<tr><td>${pc(v.min)}</td><td class="n">${v.n}</td><td class="n">${v.n ? pc(v.won / v.n, 1) : '–'}</td><td class="n">${f1(v.profit, 1)}</td><td class="n">${roiTxt(v.roi)}</td></tr>`).join('')}</tbody></table>
+  <p class="small muted">Simulation : à chaque match passé, mise de 1 unité sur chaque marché (1, N, 2, +/-2,5) dont la marge du modèle dépassait le seuil, aux cotes moyennes. Rétrospectif, sans garantie pour l'avenir.</p></div>`;
+}
+
+// ---------- Constructeur de combiné ----------
+async function pageCombine() {
+  const sels = comboGet();
+  $app.innerHTML = '<h1>Constructeur de combiné</h1><div id="cb"></div>';
+  const box = document.getElementById('cb');
+  if (!sels.length) { box.innerHTML = '<div class="card muted">Aucune sélection. Utilisez le bouton « + combiné » dans une fiche match, les Value bets ou la page Aujourd\'hui.</div>'; return; }
+  let d;
+  try { d = await post('/api/combo', { sels: sels.map(x => ({ id: x.id, market: x.market })) }); } catch (e) { box.innerHTML = `<div class="note">${esc(e.message)}</div><div class="row"><button id="cb-clear">Vider le combiné</button></div>`; document.getElementById('cb-clear').onclick = () => { lsSet('df.combo', []); route(); }; return; }
+  const t = d.total;
+  box.innerHTML = `<div class="card scroll"><table><thead><tr><th>Match</th><th>Pari</th><th class="n">Proba modèle</th><th class="n">Cote</th><th class="n">Marge</th><th></th></tr></thead><tbody>
+  ${d.legs.map(l => `<tr><td><a href="#/match/${enc(l.id)}">${esc(l.home)} - ${esc(l.away)}</a><div class="small muted">${esc(l.compName)} · ${dFr(l.date)}</div></td><td>${esc(l.label)}</td><td class="n">${pc(l.p, 1)}</td><td class="n">${f1(l.odd)}</td><td class="n ${l.edge >= 0 ? 'pos' : 'neg'}">${l.edge >= 0 ? '+' : ''}${pc(l.edge, 1)}</td><td><button class="sm" data-rm="${esc(l.id)}">Retirer</button></td></tr>`).join('')}
+  ${d.missing.map(x => `<tr><td colspan="5" class="muted">Sélection indisponible (match terminé ou cotes retirées) : ${esc((sels.find(s => s.id === x.id) || {}).label || x.id)}</td><td><button class="sm" data-rm="${esc(x.id)}">Retirer</button></td></tr>`).join('')}
+  </tbody></table></div>
+  ${t ? `<div class="grid g4"><div class="card kpi">${f1(t.odd)}<small>Cote totale</small></div><div class="card kpi">${pc(t.p, 1)}<small>Proba totale (produit)</small></div><div class="card kpi">${f1(t.fair)}<small>Cote juste</small></div><div class="card kpi ${t.edge >= 0 ? 'pos' : 'neg'}">${t.edge >= 0 ? '+' : ''}${pc(t.edge, 1)}<small>Value du combiné</small></div></div>
+  <div class="card"><b>Mise conseillée : ${t.advice ? money(t.advice.stake) : '–'}</b> <span class="small muted">Kelly 1/4${t.advice && t.advice.capped ? ', plafonné à 2 %' : ''} · bankroll « ${esc(d.bankroll.name)} » ${money(d.bankroll.amount)}</span>
+    ${t.advice ? '' : '<div class="small muted">Pas de value positive (ou bankroll nulle) : aucune mise conseillée.</div>'}
+    <div class="row" style="margin-top:8px"><input id="cb-stake" type="number" min="0.01" step="0.01" value="${t.advice ? t.advice.stake : 5}" style="width:90px" aria-label="Mise en euros"> €<button class="primary" id="cb-save">Enregistrer dans Mes paris</button><button id="cb-clear">Vider</button></div></div>
+  <p class="small muted">Probabilité et cote totales = produit des sélections, en supposant qu'elles sont indépendantes (un seul pari par match est autorisé). Un combiné multiplie aussi les erreurs du modèle et la marge des bookmakers : la value affichée est très incertaine. Aucun gain garanti.</p>` : '<div class="row"><button id="cb-clear">Vider</button></div>'}`;
+  box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { lsSet('df.combo', comboGet().filter(x => x.id !== b.dataset.rm)); route(); });
+  const clr = document.getElementById('cb-clear');
+  if (clr) clr.onclick = () => {
+    // Confirmation en deux clics (confirm() est bloqué dans certains navigateurs).
+    if (!clr.dataset.armed) { clr.dataset.armed = '1'; clr.textContent = 'Confirmer ?'; setTimeout(() => { delete clr.dataset.armed; clr.textContent = 'Vider'; }, 3000); return; }
+    lsSet('df.combo', []); route();
+  };
+  const sv = document.getElementById('cb-save');
+  if (sv) sv.onclick = () => {
+    const stake = +document.getElementById('cb-stake').value;
+    if (!(stake > 0)) return notify('Mise invalide');
+    const label = `Combiné ${d.legs.length} : ${d.legs.map(l => `${l.home}-${l.away} ${l.market}`).join(' + ')}`.slice(0, 120);
+    sv.disabled = true;
+    post('/api/bets', { label, market: 'Autre', odd: +t.odd.toFixed(2), stake, date: new Date().toISOString().slice(0, 10) })
+      .then(() => notify('Combiné enregistré dans Mes paris')).catch(e => { sv.disabled = false; notify(e.message); });
+  };
+}
+
 // ---------- Routeur ----------
 const SUBTABS = {
   competitions: [['classements', 'Classements'], ['buteurs', 'Buteurs'], ['series', 'Séries'], ['equipes', 'Équipes']],
-  outils: [['value', 'Value bets'], ['evenements', 'Évènements'], ['algorithmes', 'Algorithmes']],
+  outils: [['value', 'Value bets'], ['evenements', 'Évènements'], ['algorithmes', 'Algorithmes'], ['fiabilite', 'Fiabilité'], ['combine', 'Combiné']],
 };
 const PARENT = { classements: 'competitions', buteurs: 'competitions', series: 'competitions', equipes: 'competitions', equipe: 'competitions', competitions: 'competitions',
-  value: 'outils', evenements: 'outils', algorithmes: 'outils', outils: 'outils', match: 'matchs', matchs: 'matchs', paris: 'paris', aujourdhui: 'aujourdhui' };
+  value: 'outils', fiabilite: 'outils', combine: 'outils', evenements: 'outils', algorithmes: 'outils', outils: 'outils', match: 'matchs', matchs: 'matchs', paris: 'paris', aujourdhui: 'aujourdhui' };
 const subBar = (parent, cur) => `<div class="subtabs">${SUBTABS[parent].map(([k, l]) => `<a href="#/${k}" class="${k === cur ? 'on' : ''}">${l}</a>`).join('')}</div>`;
 async function route() {
   clearTimeout(pollTimer);
@@ -671,6 +767,8 @@ async function route() {
     else if (seg[0] === 'classements') await pageClassements(p);
     else if (seg[0] === 'buteurs') await pageButeurs(p);
     else if (seg[0] === 'value') await pageValue(p);
+    else if (seg[0] === 'fiabilite') await pageFiabilite();
+    else if (seg[0] === 'combine') await pageCombine();
     else if (seg[0] === 'paris') await pageParis();
     else if (seg[0] === 'algorithmes' && seg[1] && seg[2] === 'edit') await pageAlgoForm(seg[1]);
     else if (seg[0] === 'algorithmes' && seg[1] === 'new') await pageAlgoForm('new');

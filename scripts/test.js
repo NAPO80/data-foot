@@ -259,4 +259,68 @@ if (Store.S.matches.length) {
     assert.strictEqual(handle('GET', '/api/team', { name: up.home }).status, 200);
   });
 }
+
+// ---------- Lot 3 : Kelly, combiné, calibration, corners, modèle ----------
+const Kelly = require('../lib/kelly'), Combo = require('../lib/combo'), Ev = require('../lib/evaluation'), CC = require('../lib/cornersCards'), Calib = require('../lib/calibration');
+t('Kelly : 1/4 de Kelly, plafond 2 %, rien sans value', () => {
+  near(Kelly.kelly(0.6, 2), 0.2);                       // (0,6*2-1)/(2-1)
+  let a = Kelly.advise(0.6, 2, 1000); assert.strictEqual(a.capped, true); near(a.stake, 20);   // 0,25*0,2 = 5 % -> plafonné à 2 %
+  a = Kelly.advise(0.52, 2, 1000); assert.strictEqual(a.capped, false); near(a.fraction, 0.25 * 0.04); near(a.stake, 10);
+  assert.strictEqual(Kelly.advise(0.5, 2, 1000), null); assert.strictEqual(Kelly.advise(0.4, 2, 1000), null);
+  assert.strictEqual(Kelly.advise(0.6, 2, 0), null); assert.strictEqual(Kelly.advise(0.6, 1, 100), null);
+});
+t('Combiné : produit des probas et des cotes, value, mise, doublon refusé', () => {
+  const r = Combo.compute([{ matchId: 'a', p: 0.6, odd: 1.9 }, { matchId: 'b', p: 0.5, odd: 2.2 }], 1000);
+  near(r.p, 0.3); near(r.odd, 4.18); near(r.fair, 1 / 0.3); near(r.edge, 0.3 * 4.18 - 1); assert.ok(r.advice && r.advice.stake <= 20);
+  assert.strictEqual(Combo.compute([{ matchId: 'a', p: 0.4, odd: 2 }], 100).advice, null);
+  assert.throws(() => Combo.compute([{ matchId: 'a', p: 0.6, odd: 1.9 }, { matchId: 'a', p: 0.3, odd: 3 }], 100), /même match/);
+  assert.throws(() => Combo.compute([], 100)); assert.throws(() => Combo.compute([{ matchId: 'a', p: 0.5, odd: 1 }], 100));
+});
+t('Calibration : tranches de 10 %', () => {
+  const pts = [{ p: 0.05, hit: false }, { p: 0.07, hit: true }, { p: 0.55, hit: true }, { p: 0.58, hit: false }, { p: 0.59, hit: true }, { p: 1, hit: true }];
+  const b = Ev.calibrationBins(pts);
+  assert.deepStrictEqual(b.map(x => x.n), [2, 3, 1]); near(b[0].avgP, 0.06); near(b[0].freq, 0.5); near(b[1].freq, 2 / 3); assert.strictEqual(b[2].from, 0.9);
+  near(Calib.meanGap([{ n: 1, avgP: 0.5, freq: 0.6 }, { n: 3, avgP: 0.5, freq: 0.5 }]), 0.025);
+});
+t('Corners : Poisson +/- cohérent, et seuil de 6 matchs', () => {
+  near(CC.poissonCdf(2, 1.5), Math.exp(-1.5) * (1 + 1.5 + 1.125)); near(CC.overProb(9.5, 10) + CC.poissonCdf(9, 10), 1);
+  const mk = (i, home, away, season, c = 5) => ({ id: `${home}${i}`, home, away, season, date: `2026-0${1 + (i % 9)}-1${i % 9}`, hc: c, ac: 4, hy: 2, ay: 2, hst: 4, ast: 3 });
+  const A = Array.from({ length: 6 }, (_, i) => mk(i, 'A', 'X', '2627', 6)), B = Array.from({ length: 6 }, (_, i) => mk(i, 'Y', 'B', '2627', 5));
+  const fin = x => (x === 'A' ? A : x === 'B' ? B : A.slice(0, 2));
+  const r = CC.cornersCards({ home: 'A', away: 'B', season: '2627', date: '2026-12-20' }, fin);
+  near(r.corners.homeFor, 6); near(r.corners.total, ((6 + 5) / 2) + ((4 + 4) / 2)); near(r.corners.lines[0].over + r.corners.lines[0].under, 1); assert.strictEqual(r.yellow.lines.length, 2);
+  assert.strictEqual(CC.cornersCards({ home: 'A', away: 'C', season: '2627', date: '2026-12-20' }, fin), null);   // C : 0 match à l'extérieur
+});
+t('Modèle : Dixon-Coles (rho=0 = Poisson, somme à 1), Elo walk-forward', () => {
+  const g0 = M.scoreGrid(1.4, 1.1), g1 = M.scoreGrid(1.4, 1.1, -0.1), z = g => g.flat().reduce((s, x) => s + x, 0);
+  near(z(g1), 1); assert.deepStrictEqual(M.scoreGrid(1.4, 1.1, 0), g0); assert.ok(g1[0][0] > g0[0][0] && g1[1][1] > g0[1][1] && g1[1][0] < g0[1][0]);
+  const { run } = require('../lib/elo');
+  const fx = [{ id: '1', comp: 'E0', date: '2026-01-01', status: 'FINISHED', home: 'A', away: 'B', hg: 2, ag: 0 }, { id: '2', comp: 'E0', date: '2026-01-08', status: 'FINISHED', home: 'B', away: 'A', hg: 1, ag: 1 }];
+  const e = run(fx); assert.deepStrictEqual(e.pre.get('1'), [1500, 1500]); assert.ok(e.pre.get('2')[1] > e.pre.get('2')[0]);
+});
+t('Évaluation walk-forward : cohérente (échantillon réel)', () => {
+  if (!Store.S.matches.length) return;
+  const rows = Ev.walkForward(Store.S.matches, { variants: ['default'] });
+  assert.ok(rows.length > 100);
+  const lastSeason = Math.max(...rows.map(r => +r.season));
+  assert.ok(rows.every(r => r.p.default && Math.abs(r.p.default.p1 + r.p.default.pX + r.p.default.p2 - 1) < 1e-9));
+  const s = Ev.score(rows, 'default'); assert.ok(s.logLoss > 0.8 && s.logLoss < 1.2 && s.brier > 0.4 && s.brier < 0.8 && lastSeason > 0);
+  const c = Calib.compute(Store.S.matches); assert.strictEqual(c.n, rows.length); assert.ok(typeof c.conclusion === 'string' && c.conclusion.length > 20);
+  assert.ok(c.calibration.x12.every(b => b.n > 0 && b.avgP >= b.from - 1e-9 && b.avgP <= b.to + 1e-9));
+});
+t('API : calibration, combiné, mise conseillée, Elo du classement', () => {
+  if (!Store.S.matches.length) return;
+  const cal = handle('GET', '/api/calibration'); assert.strictEqual(cal.status, 200); assert.ok(cal.json.calibration.over25.length && cal.json.compare.byComp.length);
+  const ups = handle('GET', '/api/matches', { when: 'upcoming', odds: '1', limit: 3 }).json.matches;
+  if (ups.length >= 2) {
+    const r = handle('POST', '/api/combo', {}, { sels: [{ id: ups[0].id, market: '1' }, { id: ups[1].id, market: '2' }] });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.json.legs.length, 2); near(r.json.total.p, r.json.legs[0].p * r.json.legs[1].p); near(r.json.total.odd, r.json.legs[0].odd * r.json.legs[1].odd, 1e-9);
+    assert.strictEqual(handle('POST', '/api/combo', {}, { sels: [{ id: ups[0].id, market: '1' }, { id: ups[0].id, market: '2' }] }).status, 400);
+    assert.strictEqual(handle('POST', '/api/combo', {}, { sels: [{ id: 'inconnu', market: '1' }] }).json.missing.length, 1);
+    const d = handle('GET', '/api/match', { id: ups[0].id }).json; assert.ok(d.bankroll && d.value.every(v => (v.edge > 0) === (v.stake != null) || v.stake == null));
+    assert.ok(d.value.every(v => v.stake == null || v.stake <= d.bankroll.amount * 0.02 + 0.01));
+  }
+  const v = handle('GET', '/api/value', { min: '0.03' }).json; assert.ok(v.bankroll && v.rows.every(x => x.stake == null || x.edge > 0));
+  const st = handle('GET', '/api/standings', { comp: 'E0' }).json; assert.ok(st.table.every(x => x.elo == null || x.elo > 1000));
+});
 console.log(`\n${n} tests OK`);
