@@ -6,7 +6,7 @@ const path = require('path');
 const { loadEnv } = require('./lib/util');
 loadEnv();
 const Store = require('./lib/store');
-const { handle } = require('./lib/api');
+const { handle, startAutoUpdate } = require('./lib/api');
 
 const PORT = Number(process.env.PORT) || 5393;
 const PUBLIC = path.join(__dirname, 'public');
@@ -14,6 +14,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=
 const LOCAL = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 Store.load();
+if (process.env.DATA_FOOT_NO_AUTO !== '1') startAutoUpdate();
 
 function send(res, status, body, type = 'application/json; charset=utf-8', cache = 'no-store') {
   res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': cache });

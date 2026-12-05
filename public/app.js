@@ -674,10 +674,12 @@ async function pageDonnees() {
   $app.innerHTML = `<h1>Données</h1>
   <div class="card row"><button class="primary" id="upd" ${d.updating ? 'disabled' : ''}>${d.updating ? 'Mise à jour…' : 'Mettre à jour les données'}</button>
     <span class="muted small">${m ? 'Dernière mise à jour : ' + new Date(m.updatedAt).toLocaleString('fr-FR') : 'Jamais mis à jour'} · ${d.total} matchs · ${d.eloClubs} clubs Elo · clé football-data.org : ${d.hasKey ? 'présente' : 'absente (optionnelle)'}</span></div>
+  <p class="small muted">Mise à jour automatique au démarrage si les données ont plus de 3 h, puis toutes les 3 h tant que l'appli tourne.</p>
+  ${d.unknownNames && d.unknownNames.length ? `<div class="note"><b>Clubs non reconnus (${d.unknownNames.length})</b> : leurs matchs ESPN sont ignorés pour ne pas créer de doublon : ${esc(d.unknownNames.join(', '))}. À ajouter dans lib/aliases.js.</div>` : ''}
   ${d.log.length ? `<pre class="log">${esc(d.log.join('\n'))}</pre>` : ''}
   <h2>Compétitions</h2><div class="card scroll"><table><thead><tr><th>Compétition</th><th>Pays</th><th class="n">Joués</th><th class="n">À venir</th></tr></thead><tbody>
   ${d.comps.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.country)}</td><td class="n">${c.finished}</td><td class="n">${c.upcoming}</td></tr>`).join('')}</tbody></table></div>
-  <div class="note">Europa League, Conference League et calendrier de la Ligue des champions : source ESPN (API publique non officielle, sans clé), susceptible de changer ou de disparaître. Estimations via Elo et stats nationales des clubs.</div>
+  <div class="note">Europa League, Conference League, calendrier de la Ligue des champions et calendrier des championnats au-delà d'une semaine : source ESPN (API publique non officielle, sans clé), susceptible de changer ou de disparaître. Estimations via Elo et stats nationales des clubs.</div>
   ${rep.length ? `<h2>Rapport de la dernière mise à jour</h2><div class="card scroll"><table><tbody>${rep.filter(r => r.state !== 'frais').map(r => `<tr><td>${esc(r.source)}</td><td>${esc(r.item)}</td><td><span class="pill ${r.state === 'echec' ? 'd' : 'warn'}">${esc(r.state)}</span></td><td class="small muted">${esc(r.error || '')}</td></tr>`).join('') || '<tr><td class="muted">Toutes les sources ont répondu.</td></tr>'}</tbody></table></div>` : ''}`;
   const btn = document.getElementById('upd');
   btn.onclick = async () => { btn.disabled = true; try { await post('/api/update'); } catch (e) { notify(e.message); } route(); };
