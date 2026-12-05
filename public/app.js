@@ -412,14 +412,15 @@ async function loadOddsProfile(m, opt) {
 }
 
 async function pageValue(p) {
-  const min = p.get('min') || '0.05';
-  const d = await j(`/api/value?min=${min}`);
+  const min = p.get('min') || '0.05', max = p.get('max') || '0.30';
+  const d = await j(`/api/value?min=${min}&max=${max}`);
   $app.innerHTML = `<h1>Value bets</h1>
-  <div class="note">Écart entre la probabilité du modèle et la cote moyenne du marché. Ce n'est pas un gain garanti : un écart peut simplement venir d'une erreur du modèle (blessures, compositions, etc. ne sont pas pris en compte). Outil d'analyse uniquement.</div>
-  <div class="filters"><label class="small muted">Marge minimale</label><select id="mn">${['0.03', '0.05', '0.10', '0.15'].map(v => `<option value="${v}" ${v === min ? 'selected' : ''}>${v * 100} %</option>`).join('')}</select><span class="muted small">${d.total} résultat(s) · mise conseillée sur la bankroll « ${esc(d.bankroll.name)} » (${money(d.bankroll.amount)}), Kelly 1/4 plafonné à 2 %</span></div>
+  <div class="note">Écart entre la probabilité du modèle et la cote moyenne du marché. Ce n'est pas un gain garanti : un écart peut simplement venir d'une erreur du modèle (blessures, compositions, etc. ne sont pas pris en compte). Outil d'analyse uniquement. <b>Testés sur les saisons passées, ces value bets auraient perdu de l'argent</b> (voir <a href="#/fiabilite">Fiabilité</a>) : le modèle ne bat pas les cotes des bookmakers.</div>
+  <div class="filters"><label class="small muted">Marge minimale</label><select id="mn">${['0.03', '0.05', '0.10', '0.15'].map(v => `<option value="${v}" ${v === min ? 'selected' : ''}>${v * 100} %</option>`).join('')}</select><label class="small muted">Marge maximale</label><select id="mx">${[['0.15', '15 %'], ['0.30', '30 %'], ['0', 'sans limite']].map(([v, l]) => `<option value="${v}" ${v === max ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="muted small">${d.total} résultat(s), triés par étoiles puis par marge · mise conseillée sur la bankroll « ${esc(d.bankroll.name)} » (${money(d.bankroll.amount)}), Kelly 1/4 plafonné à 2 %</span></div>
   ${starsNote}<div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th>Marché</th><th class="n">Proba modèle</th><th class="n">Cote</th><th class="n">Cote juste</th><th class="n">Marge</th><th class="n">Confiance</th><th class="n" title="Kelly 1/4, plafonnée à 2 % de la bankroll active">Mise conseillée</th><th class="n" title="Profit moyen par unité misée sur des matchs passés aux cotes similaires (même championnat, ±7 %)">ROI historique (cotes similaires)</th><th></th></tr></thead><tbody>
   ${d.rows.map(r => `<tr><td class="small muted">${dFr(r.date)}</td><td><a href="#/match/${enc(r.id)}">${tname(r.home)}<br>${tname(r.away)}</a><div class="small muted">${esc(r.compName)}</div></td><td>${esc(r.label)}</td><td class="n">${pc(r.p, 1)}</td><td class="n">${f1(r.odd)}</td><td class="n">${f1(r.fair)}</td><td class="n pos">+${pc(r.edge, 1)}</td><td class="n">${starsHtml(r.conf)}</td><td class="n">${stakeCell(r)}</td><td class="n">${r.hist ? `<span class="${r.hist.roi >= 0 ? 'pos' : 'neg'}">${r.hist.roi >= 0 ? '+' : ''}${pc(r.hist.roi, 1)}</span><div class="small muted">n = ${r.hist.n}${r.hist.n < 30 ? ' (faible)' : ''}</div>` : '<span class="muted">–</span>'}</td><td>${comboBtn(r, r.market, `${r.home} - ${r.away} : ${r.label}`)}</td></tr>`).join('') || '<tr><td colspan="11" class="muted">Aucun écart à ce seuil (ou pas de cotes : mettez à jour les données).</td></tr>'}</tbody></table></div>`;
-  document.getElementById('mn').onchange = e => { location.hash = '#/value?min=' + e.target.value; };
+  const go = () => { location.hash = `#/value?min=${document.getElementById('mn').value}&max=${document.getElementById('mx').value}`; };
+  document.getElementById('mn').onchange = go; document.getElementById('mx').onchange = go;
 }
 
 const MARKETS = [['1', 'Victoire domicile (1)'], ['N', 'Nul (N)'], ['2', 'Victoire extérieur (2)'], ['O2.5', 'Plus de 2,5'], ['U2.5', 'Moins de 2,5'], ['BTTS', 'Les deux marquent'], ['NoBTTS', 'Une équipe ne marque pas'], ['Autre', 'Autre']];
