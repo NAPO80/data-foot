@@ -30,6 +30,32 @@ function bar(p1, pX, p2) {
 const resPill = r => `<span class="pill ${r === 'V' ? 'v' : r === 'D' ? 'd' : 'n'}">${r}</span>`;
 const teamLink = n => `<a href="#/equipe/${enc(n)}">${esc(n)}</a>`;
 
+// ---------- Favoris (localStorage uniquement) ----------
+const lsGet = (k, def) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* stockage indisponible */ } };
+const favs = () => { const f = lsGet('df.fav', {}); return { comp: Array.isArray(f.comp) ? f.comp : [], team: Array.isArray(f.team) ? f.team : [] }; };
+const isFav = (kind, key) => favs()[kind].includes(key);
+const favStar = (kind, key) => `<button type="button" class="star ${isFav(kind, key) ? 'on' : ''}" data-fav="${kind}" data-key="${esc(key)}" title="Ajouter ou retirer des favoris" aria-label="Favori">${isFav(kind, key) ? '★' : '☆'}</button>`;
+const favOnly = () => lsGet('df.favOnly', false) === true;
+const hasFavs = () => { const f = favs(); return f.comp.length + f.team.length > 0; };
+const favMatch = m => { const f = favs(); return f.comp.includes(m.comp) || f.team.includes(m.home) || f.team.includes(m.away); };
+const favToggleBtn = () => `<button type="button" class="favtoggle ${favOnly() ? 'on' : ''}" id="favonly" aria-pressed="${favOnly()}">★ Favoris</button>`;
+const favEmpty = '<p class="muted" style="padding:14px">Aucun match pour vos favoris. Ajoutez des ★ sur une compétition ou une équipe (ou désactivez le filtre).</p>';
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-fav]');
+  if (b) {
+    e.preventDefault();
+    const f = favs(), list = f[b.dataset.fav], i = list.indexOf(b.dataset.key);
+    if (i >= 0) list.splice(i, 1); else list.push(b.dataset.key);
+    lsSet('df.fav', f);
+    document.querySelectorAll('[data-fav]').forEach(x => { if (x.dataset.fav === b.dataset.fav && x.dataset.key === b.dataset.key) { const on = i < 0; x.classList.toggle('on', on); x.textContent = on ? '★' : '☆'; } });
+    if (favOnly() && /^#\/(matchs|aujourdhui)?(\?|$)/.test(location.hash || '#/')) route();
+    return;
+  }
+  const t = e.target.closest && e.target.closest('#favonly');
+  if (t) { lsSet('df.favOnly', !favOnly()); route(); }
+});
+
 const relBadge = r => (r ? `<span class="pill ${r.ok ? 'v' : 'warn'}" title="Matchs analysés : ${r.nHome} (domicile), ${r.nAway} (extérieur)">${r.ok ? 'fiable (≥10 matchs)' : 'peu de données'}</span>` : '');
 
 function matchRow(m) {
@@ -49,15 +75,23 @@ async function pageMatchs(p) {
   const f = { comp: p.get('comp') || '', when: p.get('when') || 'upcoming', q: p.get('q') || '', odds: p.get('odds') || '' };
   const d = await j(`/api/matches?${new URLSearchParams({ ...f, limit: 150 })}`);
   const opts = COMPS.map(c => `<option value="${c.code}" ${f.comp === c.code ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const only = favOnly();
+  const list = only ? d.matches.filter(favMatch) : d.matches;
+  // Regroupement par compétition (favorites en premier), étoile sur chaque en-tête.
+  const groups = new Map();
+  for (const m of list) { if (!groups.has(m.comp)) groups.set(m.comp, { name: m.compName, ms: [] }); groups.get(m.comp).ms.push(m); }
+  const gl = [...groups.entries()].sort((a, b) => isFav('comp', b[0]) - isFav('comp', a[0]));
+  const body = gl.map(([code, g]) => `<div class="chead">${favStar('comp', code)} <b>${esc(g.name)}</b></div>${g.ms.map(matchRow).join('')}`).join('');
   $app.innerHTML = `<h1>Matchs</h1>
   <div class="filters">
     <span class="tabs row"><button data-w="upcoming" class="${f.when === 'upcoming' ? 'on' : ''}">À venir</button><button data-w="recent" class="${f.when === 'recent' ? 'on' : ''}">Récents</button></span>
     <select id="fc"><option value="">Toutes les compétitions</option>${opts}</select>
     <input id="fq" placeholder="Rechercher une équipe" value="${esc(f.q)}">
     <label class="small muted"><input type="checkbox" id="fo" ${f.odds ? 'checked' : ''}> avec cotes</label>
-    <span class="muted small">${d.total} match(s)</span>
+    ${favToggleBtn()}
+    <span class="muted small">${only ? list.length : d.total} match(s)</span>
   </div>
-  <div class="card" style="padding:0">${d.matches.map(matchRow).join('') || '<p class="muted" style="padding:14px">Aucun match. Lancez une mise à jour dans « Données ».</p>'}</div>`;
+  <div class="card" style="padding:0">${body || (only ? favEmpty : '<p class="muted" style="padding:14px">Aucun match. Lancez une mise à jour dans « Données ».</p>')}</div>`;
   const go = o => { const n = { ...f, ...o }; location.hash = '#/matchs?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v)); };
   $app.querySelectorAll('[data-w]').forEach(b => b.onclick = () => go({ when: b.dataset.w }));
   document.getElementById('fc').onchange = e => go({ comp: e.target.value });
@@ -80,7 +114,7 @@ async function pageClassements(p) {
     <td class="small muted n">${r.hw}-${r.hd}-${r.hl}</td><td class="small muted n">${r.aw}-${r.ad}-${r.al}</td>
     <td><span class="row" style="gap:2px">${r.form.map(resPill).join('')}</span></td></tr>`).join('');
   $app.innerHTML = `<h1>Classements</h1>
-  <div class="filters"><select id="sc">${opts}</select><select id="ss">${sOpts}</select><span class="muted small">${d.played} match(s) joué(s)${d.cup ? ' · phase de ligue' : ''}</span></div>
+  <div class="filters"><select id="sc">${opts}</select><select id="ss">${sOpts}</select>${favStar('comp', comp)}<span class="muted small">${d.played} match(s) joué(s)${d.cup ? ' · phase de ligue' : ''}</span></div>
   <div class="card" style="padding:0;overflow-x:auto"><table><thead><tr>
     <th>#</th><th>Équipe</th><th class="n">J</th><th class="n">G</th><th class="n">N</th><th class="n">P</th><th class="n">BP</th><th class="n">BC</th><th class="n">Diff</th><th class="n">Pts</th><th class="n" title="Victoires-nuls-défaites à domicile">Dom.</th><th class="n" title="Victoires-nuls-défaites à l'extérieur">Ext.</th><th>Forme</th>
   </tr></thead><tbody>${rows || '<tr><td colspan="13" class="muted">Aucun match joué.</td></tr>'}</tbody></table></div>
@@ -156,7 +190,7 @@ async function pageEquipe(name, p) {
   const scope = p.get('scope') || 'all';
   const d = await j(`/api/team?name=${enc(name)}&scope=${scope}`);
   const s = d.stats;
-  $app.innerHTML = `<h1>${esc(d.name)} <span class="pill">${esc(d.compName || 'Coupes d\'Europe')}</span></h1>
+  $app.innerHTML = `<h1>${favStar('team', d.name)} ${esc(d.name)} <span class="pill">${esc(d.compName || 'Coupes d\'Europe')}</span></h1>
   <div class="row" style="margin-bottom:12px"><span class="tabs row"><button class="${scope === 'all' ? 'on' : ''}" data-s="all">2 saisons</button><button class="${scope === 'cur' ? 'on' : ''}" data-s="cur">Saison en cours</button></span></div>
   <div class="grid g4">
     <div class="card kpi">${d.elo.clubelo != null ? Math.round(d.elo.clubelo) : '–'}<small>Elo ClubElo${d.elo.clubelo == null ? ' (indisponible)' : ''}</small></div>
@@ -175,6 +209,7 @@ async function pageEquipe(name, p) {
   $app.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { location.hash = `#/equipe/${enc(name)}?scope=${b.dataset.s}`; });
 }
 
+const MT_TABS = [['prono', 'Prono'], ['stats', 'Stats'], ['compos', 'Compos'], ['h2h', 'Face-à-face']];
 function oddsCell(o) { return o ? f1(o) : '–'; }
 
 async function pageMatch(id) {
@@ -231,12 +266,14 @@ async function pageMatch(id) {
 
   const cmp = (label, a, b, fmt = f1) => `<tr><td class="n">${fmt(a)}</td><td style="text-align:center" class="muted">${label}</td><td class="n">${fmt(b)}</td></tr>`;
   const hh = hs.home, aa = as.away;
+  const defTab = m.live ? 'stats' : 'prono';
   const eh = d.elo.home, ea = d.elo.away;
   $app.innerHTML = `<h1>${teamLink(m.home)} <span class="muted">vs</span> ${teamLink(m.away)}</h1>
   <p class="muted">${esc(m.compName)}${d.round ? ' · ' + esc(d.round) : ''} · ${dFr(m.date)} ${esc(m.time || '')} ${m.status === 'FINISHED' ? '' : relBadge(d.rel)} ${m.status === 'FINISHED' ? `· <b class="score">Résultat : ${m.hg} - ${m.ag}</b>` : `<span data-live="${esc(m.id)}" data-big="1"></span>`}</p>
   ${m.status === 'FINISHED' ? '' : `<div data-live-ev="${esc(m.id)}" data-big="1" data-home="${esc(m.home)}" data-away="${esc(m.away)}"></div>`}
-  <div id="lineups" data-id="${esc(m.id)}"></div>
-  ${predHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile"></div>' : ''}${lsHtml}
+  <div class="tabs row mtabs" role="tablist">${MT_TABS.map(([k, l]) => `<button type="button" data-mt="${k}" class="${k === defTab ? 'on' : ''}">${l}</button>`).join('')}</div>
+  <div class="mpanel" data-p="prono" ${defTab === 'prono' ? '' : 'hidden'}>${predHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile"></div>' : ''}</div>
+  <div class="mpanel" data-p="stats" ${defTab === 'stats' ? '' : 'hidden'}><div id="lstats"></div>${lsHtml}
   <h2>Comparaison des équipes</h2>
   <div class="card scroll"><table><thead><tr><th class="n">${esc(m.home)} (domicile)</th><th></th><th class="n">${esc(m.away)} (extérieur)</th></tr></thead><tbody>
     ${cmp('Elo ClubElo', eh.clubelo, ea.clubelo, x => (x == null ? '–' : Math.round(x)))}
@@ -250,9 +287,18 @@ async function pageMatch(id) {
     <p class="small muted">Estimation : ${d.expected.corners != null ? f1(d.expected.corners, 1) + ' corners' : '– corners'}, ${d.expected.yellow != null ? f1(d.expected.yellow, 1) + ' cartons jaunes' : '– cartons'} au total (moyennes simples, indicatif).</p></div>
   <div class="grid g2"><div class="card"><b>Forme ${esc(m.home)}</b><div class="row" style="margin-top:6px">${hs.form.map(v => resPill(v.res)).join('')}</div></div>
   <div class="card"><b>Forme ${esc(m.away)}</b><div class="row" style="margin-top:6px">${as.form.map(v => resPill(v.res)).join('')}</div></div></div>
-  <h2>Face-à-face</h2>
-  <div class="card">${d.h2h.length ? `<p class="small muted">${d.h2hSummary.n} match(s) dans les données chargées (2 saisons environ) : ${esc(m.home)} ${d.h2hSummary.home} V · ${d.h2hSummary.draw} N · ${esc(m.away)} ${d.h2hSummary.away} V</p><table><tbody>${d.h2h.map(x => `<tr><td class="small muted">${dFr(x.date)}</td><td>${esc(x.home)}</td><td class="n"><b>${x.hg} - ${x.ag}</b></td><td>${esc(x.away)}</td><td class="small muted">${esc(x.comp)}</td></tr>`).join('')}</tbody></table>` : '<span class="muted">Aucun face-à-face dans les données chargées.</span>'}</div>`;
-  loadLineups(m.id);
+  </div>
+  <div class="mpanel" data-p="compos" ${defTab === 'compos' ? '' : 'hidden'}><div id="lineups" data-id="${esc(m.id)}"></div></div>
+  <div class="mpanel" data-p="h2h" ${defTab === 'h2h' ? '' : 'hidden'}><h2>Face-à-face</h2>
+  <div class="card">${d.h2h.length ? `<p class="small muted">${d.h2hSummary.n} match(s) dans les données chargées (2 saisons environ) : ${esc(m.home)} ${d.h2hSummary.home} V · ${d.h2hSummary.draw} N · ${esc(m.away)} ${d.h2hSummary.away} V</p><table><tbody>${d.h2h.map(x => `<tr><td class="small muted">${dFr(x.date)}</td><td>${esc(x.home)}</td><td class="n"><b>${x.hg} - ${x.ag}</b></td><td>${esc(x.away)}</td><td class="small muted">${esc(x.comp)}</td></tr>`).join('')}</tbody></table>` : '<span class="muted">Aucun face-à-face dans les données chargées.</span>'}</div></div>`;
+  // Compos et stats du match : chargées à la demande (à l'ouverture de l'onglet Stats ou Compos).
+  const openTab = k => {
+    $app.querySelectorAll('[data-mt]').forEach(b => b.classList.toggle('on', b.dataset.mt === k));
+    $app.querySelectorAll('.mpanel').forEach(x => { x.hidden = x.dataset.p !== k; });
+    if (k === 'stats' || k === 'compos') { const lu = document.getElementById('lineups'); if (lu && !lu.dataset.loaded) loadLineups(m.id); }
+  };
+  $app.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => openTab(b.dataset.mt));
+  openTab(defTab);
   if (d.odds) loadOddsProfile(m, { tol: '0.07', scope: 'comp' });
   $app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
     // Saisie de la mise directement dans la ligne (prompt() est bloqué dans certains navigateurs).
@@ -581,13 +627,42 @@ async function pageDonnees() {
   if (d.updating) pollTimer = setTimeout(() => { if (location.hash.startsWith('#/donnees')) pageDonnees(); }, 2000);
 }
 
+async function pageAujourdhui() {
+  const d = await j('/api/today');
+  const only = favOnly();
+  const fl = a => (only ? a.filter(favMatch) : a);
+  const live = fl(d.live), value = fl(d.value), safe = fl(d.safe);
+  const empty = t => `<p class="muted" style="padding:14px">${t}</p>`;
+  const sub = x => `<a class="mrow" href="#/match/${enc(x.id)}" style="color:inherit;text-decoration:none">
+    <div class="small muted">${esc(x.time || '')}<br><span data-live="${esc(x.id)}"></span></div>
+    <div><div class="teams">${esc(x.home)} <span class="muted">vs</span> ${esc(x.away)}</div><div class="small muted">${esc(x.compName)} ${relBadge(x.rel)}</div></div>`;
+  const valueRow = x => sub(x) + `<div><b>${esc(x.label)}</b> <span class="pill v">marge +${pc(x.edge, 1)}</span><div class="small muted">Proba ${pc(x.p, 1)} · cote ${f1(x.odd)} · cote juste ${f1(x.fair)}</div></div></a>`;
+  const safeRow = x => sub(x) + `<div><b>${esc(x.label)}</b> <span class="pill v">${pc(x.p)}</span><div class="small muted">Cote juste ${f1(x.fair)}</div></div></a>`;
+  $app.innerHTML = `<h1>Aujourd'hui <span class="muted small">${dFr(d.today)}</span></h1>
+  <div class="filters">${favToggleBtn()}<span class="muted small">${d.total} match(s) aujourd'hui${only ? ' (filtre favoris actif)' : ''}</span></div>
+  <h2>En direct</h2><div class="card" style="padding:0">${live.map(matchRow).join('') || empty('Aucun match en direct')}</div>
+  <h2>Meilleurs value bets du jour</h2><div class="card" style="padding:0">${value.map(valueRow).join('') || empty('Aucun value bet aujourd\'hui (cotes disponibles seulement pour les grands championnats sur la semaine à venir)')}</div>
+  <p class="small muted">Une marge positive vient d'un écart entre le modèle et la cote : cela peut être une erreur du modèle. Aucun gain garanti.</p>
+  <h2>Matchs les plus sûrs</h2><div class="card" style="padding:0">${safe.map(safeRow).join('') || empty('Aucun match du jour avec assez de données')}</div>
+  <p class="small muted">Pari le plus probable selon le modèle (1, N, 2, plus de 1,5 but, les deux marquent), équipes avec au moins 10 matchs analysés. Probable ne veut pas dire sûr : outil d'analyse uniquement.</p>`;
+}
+
 // ---------- Routeur ----------
+const SUBTABS = {
+  competitions: [['classements', 'Classements'], ['buteurs', 'Buteurs'], ['series', 'Séries'], ['equipes', 'Équipes']],
+  outils: [['value', 'Value bets'], ['evenements', 'Évènements'], ['algorithmes', 'Algorithmes']],
+};
+const PARENT = { classements: 'competitions', buteurs: 'competitions', series: 'competitions', equipes: 'competitions', equipe: 'competitions', competitions: 'competitions',
+  value: 'outils', evenements: 'outils', algorithmes: 'outils', outils: 'outils', match: 'matchs', matchs: 'matchs', paris: 'paris', aujourdhui: 'aujourdhui' };
+const subBar = (parent, cur) => `<div class="subtabs">${SUBTABS[parent].map(([k, l]) => `<a href="#/${k}" class="${k === cur ? 'on' : ''}">${l}</a>`).join('')}</div>`;
 async function route() {
   clearTimeout(pollTimer);
-  const [path, qs] = (location.hash.slice(1) || '/matchs').split('?');
+  const [path, qs] = (location.hash.slice(1) || '/aujourdhui').split('?');
   const p = new URLSearchParams(qs || '');
   const seg = path.split('/').filter(Boolean);
-  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.r === (seg[0] === 'equipe' ? 'equipes' : seg[0] === 'match' ? 'matchs' : seg[0])));
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.r === PARENT[seg[0] || 'aujourdhui']));
+  if (seg[0] === 'competitions') seg[0] = 'classements';
+  if (seg[0] === 'outils') seg[0] = 'value';
   try {
     if (!COMPS.length) COMPS = (await j('/api/status')).comps;
     if (seg[0] === 'equipe' && seg[1]) await pageEquipe(decodeURIComponent(seg[1]), p);
@@ -604,7 +679,10 @@ async function route() {
     else if (seg[0] === 'series') await pageSeries(p);
     else if (seg[0] === 'evenements') await pageEvenements(p);
     else if (seg[0] === 'donnees') await pageDonnees();
-    else await pageMatchs(p);
+    else if (seg[0] === 'matchs') await pageMatchs(p);
+    else await pageAujourdhui();
+    const sp = PARENT[seg[0]];
+    if (SUBTABS[sp] && seg[0] !== 'equipe') $app.insertAdjacentHTML('afterbegin', subBar(sp, seg[0]));
   } catch (e) { $app.innerHTML = `<div class="note">Erreur : ${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
   startLive();
@@ -631,20 +709,24 @@ function statsCard(d) {
 
 // ---------- Compositions ----------
 async function loadLineups(id) {
-  const box = document.getElementById('lineups');
+  const box = document.getElementById('lineups'), sbox = document.getElementById('lstats');
   if (!box || box.dataset.id !== id) return;
+  box.dataset.loaded = '1';
   if (!box.innerHTML) box.innerHTML = '<div class="card small muted">Compositions : chargement…</div>';
   try {
     const d = await j('/api/lineups?id=' + enc(id));
     if (document.getElementById('lineups') !== box) return; // page changée entre-temps
-    const statsHtml = statsCard(d);
-    if (!d.available) { box.innerHTML = statsHtml + `<div class="card small muted">Compositions : ${esc(d.reason)}</div>`; return; }
+    if (sbox) sbox.innerHTML = statsCard(d) || '<div class="card small muted">Stats du match : disponibles une fois le match commencé.</div>';
+    if (!d.available) { box.innerHTML = `<div class="card small muted">Compositions : ${esc(d.reason)}</div>`; return; }
     const pl = p => `<div class="small" style="display:flex;gap:6px;${p.out ? 'opacity:.55' : ''}"><span class="muted" style="min-width:22px;text-align:right">${esc(p.n)}</span><span>${esc(p.name)}</span><span class="muted">${esc(p.pos)}</span>${p.in ? '<span style="color:#30a46c">▲ entré</span>' : ''}${p.out ? '<span style="color:#e5484d">▼ sorti</span>' : ''}</div>`;
     const col = t => `<div><b>${esc(t.team)}</b> ${t.formation ? `<span class="muted small">(${esc(t.formation)})</span>` : ''}
       <div class="small muted" style="margin:6px 0 2px">Titulaires</div>${t.players.filter(p => p.starter).map(pl).join('')}
       <div class="small muted" style="margin:8px 0 2px">Remplaçants</div>${t.players.filter(p => !p.starter).map(pl).join('') || '<div class="small muted">–</div>'}</div>`;
-    box.innerHTML = statsHtml + `<h2>Compositions</h2><div class="card"><div class="grid g2">${d.teams.map(col).join('')}</div><p class="small muted" style="margin-top:8px">Source : ESPN (non officielle).</p></div>`;
-  } catch (e) { box.innerHTML = `<div class="card small muted">Compositions indisponibles (${esc(e.message)}).</div>`; }
+    box.innerHTML = `<h2>Compositions</h2><div class="card"><div class="grid g2">${d.teams.map(col).join('')}</div><p class="small muted" style="margin-top:8px">Source : ESPN (non officielle).</p></div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="card small muted">Compositions indisponibles (${esc(e.message)}).</div>`;
+    if (sbox) sbox.innerHTML = '<div class="card small muted">Stats du match indisponibles.</div>';
+  }
 }
 const EV_ICON = { goal: '⚽', pen: '⚽ (pen.)', og: '⚽ (csc)', yellow: '🟨', red: '🟥' };
 const evText = e => `${EV_ICON[e.kind] || ''} ${esc(e.player)} ${esc(e.min)}`;
@@ -665,7 +747,7 @@ async function startLive() {
   try {
     const { live } = await j('/api/live');
     const lu = document.getElementById('lineups');
-    if (lu && live[lu.dataset.id] && live[lu.dataset.id].state === 'in') loadLineups(lu.dataset.id); // remplacements en cours de match
+    if (lu && lu.dataset.loaded && live[lu.dataset.id] && live[lu.dataset.id].state === 'in') loadLineups(lu.dataset.id); // remplacements en cours de match
     for (const el of document.querySelectorAll('[data-live-ev]')) {
       const lv = live[el.dataset.liveEv];
       el.innerHTML = lv && lv.events && lv.events.length ? (el.dataset.big ? evBlock(lv.events, el.dataset.home, el.dataset.away) : evLine(lv.events)) : '';

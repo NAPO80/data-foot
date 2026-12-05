@@ -242,6 +242,15 @@ if (Store.S.matches.length) {
     assert.ok(rows.length > 0 && rows.every(r => r.prob >= 0.3 && r.values[0].pass));
     assert.ok(handle('GET', '/api/algos/meta').json.markets['1']);
   });
+  t('API : /api/today', () => {
+    const r = handle('GET', '/api/today'); assert.strictEqual(r.status, 200);
+    const d = r.json; assert.ok(Array.isArray(d.live) && Array.isArray(d.value) && Array.isArray(d.safe) && d.today);
+    assert.ok(d.value.length <= 8 && d.safe.length <= 8);
+    for (let i = 1; i < d.value.length; i++) assert.ok(d.value[i - 1].edge >= d.value[i].edge);
+    for (let i = 1; i < d.safe.length; i++) assert.ok(d.safe[i - 1].p >= d.safe[i].p);
+    assert.ok(d.safe.every(x => x.rel.ok && x.date === d.today && x.p > 0 && x.p <= 1));
+    assert.ok(d.value.every(x => x.edge >= 0.03 && x.date === d.today));
+  });
   t('API : routes principales', () => {
     for (const r of [['/api/status'], ['/api/matches', { when: 'upcoming' }], ['/api/matches', { when: 'recent', comp: 'E0' }], ['/api/teams', { q: 'arsenal' }], ['/api/value'], ['/api/bets']])
       assert.strictEqual(handle('GET', r[0], r[1] || {}).status, 200, r[0]);
