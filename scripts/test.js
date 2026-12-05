@@ -214,7 +214,7 @@ if (Store.S.matches.length) {
     // Même historique, mais tous les matchs de date >= m.date sont altérés (scores, mi-temps) : les valeurs de m ne doivent pas bouger.
     const mutated = all.map(x => (x.date >= m.date && x.status === 'FINISHED' ? { ...x, hg: x.hg + 3, ag: x.ag + 1, hthg: x.hthg == null ? null : x.hthg + 1, htag: x.htag } : x));
     const h1 = new Al.History(all), h2 = new Al.History(mutated);
-    const cs = [['prob', '>=', 0], ['odd', '>=', 0], ['edge', '>=', -9], ['evprob', '>=', 0], ['histroi', '>=', -9], ['histn', '>=', 0], ['ppgGap', '>=', -9], ['rankGap', '>=', -99]]
+    const cs = [['prob', '>=', 0], ['odd', '>=', 0], ['edge', '>=', -9], ['evprob', '>=', 0], ['histroi', '>=', -9], ['histn', '>=', 0], ['ppgGap', '>=', -9], ['rankGap', '>=', -99], ['restHome', '>=', 0], ['restAway', '>=', 0], ['enjeuHome', '>=', 0], ['enjeuAway', '>=', 0]]
       .map(([field, op, a]) => ({ field, op, a })).concat(Object.keys(Al.SERIES).flatMap(serie => ['home', 'away'].map(side => ({ field: 'series', op: '>=', a: 0, serie, side }))));
     const run = (h, x, mk) => Al.evaluate(h, x, { market: mk, comps: [], reliable: false, conditions: cs }, { date: x.date, asOf: Date.parse(x.date) });
     let comparedValues = 0, differing = 0;
@@ -424,4 +424,141 @@ t('Séries : table de définitions (43 séries), séries en cours, lieu, mi-temp
   const api = handle('GET', '/api/series', { comp: 'E0', serie: 'btts', venue: 'home', min: '1' }).json;
   assert.ok(Array.isArray(api.rows) && api.defs.length >= 40 && api.venue === 'home');
 });
+// ---------- CLV, ROI détaillé, limites de perte, contexte de match ----------
+const BS = require('../lib/betstats');
+const Ctx = require('../lib/context');
+const { closingFrom, parseFdCoUk } = require('../lib/sources');
+t('Cotes de clôture : colonnes Avg puis Pinnacle puis Bet365, un seul bookmaker par triplet', () => {
+  const c = closingFrom({ AvgCH: '2.00', AvgCD: '3.50', AvgCA: '4.00', 'AvgC>2.5': '1.90', 'AvgC<2.5': '1.95', MaxCH: '2.10', MaxCD: '3.60', MaxCA: '4.20' });
+  assert.deepStrictEqual(c.closing, { h: 2, d: 3.5, a: 4, o: 1.9, u: 1.95 });
+  assert.deepStrictEqual(c.closingBest, { h: 2.1, d: 3.6, a: 4.2, o: null, u: null });
+  // Moyenne incomplète (pas de AvgCA) : repli complet sur Pinnacle, jamais un mélange de sources.
+  assert.deepStrictEqual(closingFrom({ AvgCH: '2.00', AvgCD: '3.50', PSCH: '2.05', PSCD: '3.40', PSCA: '3.90' }).closing, { h: 2.05, d: 3.4, a: 3.9, o: null, u: null });
+  assert.strictEqual(closingFrom({ AvgH: '2.0' }).closing, null);   // anciennes saisons : pas de clôture
+  const csv = 'Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG,AvgH,AvgD,AvgA,AvgCH,AvgCD,AvgCA\nE0,16/08/2025,17:30,Arsenal,Chelsea,2,1,2.1,3.4,3.6,1.95,3.5,4.1\n';
+  const m = parseFdCoUk(csv, 'E0', { season: '2526' })[0];
+  assert.deepStrictEqual(m.closing, { h: 1.95, d: 3.5, a: 4.1, o: null, u: null }); assert.strictEqual(m.odds.h, 2.1);
+});
+t('CLV : marge du bookmaker retirée (proba implicite normalisée)', () => {
+  near(BS.closingProb({ h: 2, d: 4, a: 4 }, '1'), 0.5);                       // sans marge : 1/2
+  const cl = { h: 1.8, d: 3.6, a: 4.5, o: 1.8, u: 2.0 }, sum = 1 / 1.8 + 1 / 3.6 + 1 / 4.5;   // somme 1,0556 : marge 5,6 %
+  near(BS.closingProb(cl, '1'), 1 / 1.8 / sum);
+  near(BS.closingProb(cl, '1') + BS.closingProb(cl, 'N') + BS.closingProb(cl, '2'), 1);
+  near(BS.clvOf(2.0, cl, '1'), 2.0 * (1 / 1.8 / sum) - 1);                    // cote prise x proba normalisée - 1
+  near(BS.clvOf(1.8, cl, '1'), 1 / sum - 1);                                  // prise à la cote de clôture brute : négatif (c'est la marge)
+  near(BS.closingProb(cl, 'O2.5') + BS.closingProb(cl, 'U2.5'), 1);
+  assert.strictEqual(BS.clvOf(2, { h: 2, d: 3, a: null }, '1'), null); assert.strictEqual(BS.clvOf(2, cl, 'BTTS'), null);
+});
+t('CLV par pari : ok / en attente / non applicable ; moyenne pondérée par la mise', () => {
+  const m = { comp: 'E0', date: '2026-12-01', closing: { h: 2, d: 4, a: 4, o: 1.9, u: 1.9 } };
+  const b = { matchId: 'x', market: '1', odd: 2.2, stake: 10 };
+  near(BS.betClv(b, m, '2026-12-03').clv, 0.1); assert.strictEqual(BS.betClv(b, m, '2026-12-03').state, 'ok');
+  assert.strictEqual(BS.betClv(b, { comp: 'E0', date: '2026-12-02', closing: null }, '2026-12-03').state, 'pending');
+  assert.strictEqual(BS.betClv(b, { comp: 'E0', date: '2026-10-01', closing: null }, '2026-12-03').state, 'na');   // clôture jamais publiée
+  assert.strictEqual(BS.betClv(b, { comp: 'CL', date: '2026-12-02', closing: null }, '2026-12-03').state, 'na');   // coupes : pas de clôture
+  assert.strictEqual(BS.betClv({ ...b, matchId: null }, m, '2026-12-03').state, 'na');
+  assert.strictEqual(BS.betClv({ ...b, market: 'BTTS' }, m, '2026-12-03').state, 'na');
+  const a = BS.avgClv([{ stake: 10, clv: 0.1 }, { stake: 30, clv: -0.02 }, { stake: 100, clv: null }]);
+  near(a.clv, (10 * 0.1 + 30 * -0.02) / 40); assert.strictEqual(a.n, 2);
+});
+t('ROI détaillé : marché, championnat, tranche de cote, jour, période glissante et courbe', () => {
+  const B = (date, market, odd, stake, status, comp, clv) => ({ date, market, odd, stake, status, comp: comp || null, clv: clv ?? null, createdAt: date });
+  const bets = [
+    B('2026-12-05', '1', 1.5, 10, 'won', 'E0', 0.05),     // samedi ; cote 1,5 = début de la tranche 1,5 - 2
+    B('2026-12-04', '2', 4.0, 10, 'lost', 'E0'),          // vendredi ; 3 - 5
+    B('2026-12-02', 'N', 5.0, 10, 'lost', null),          // mercredi ; 5 = début de « > 5 » ; non rattaché
+    B('2026-11-28', '1', 1.49, 20, 'won', 'F1', -0.03),   // samedi ; < 1,5
+    B('2026-12-05', '1', 2.0, 5, 'pending', 'E0'), B('2026-12-05', '1', 2.0, 5, 'void', 'E0'),   // exclus du ROI
+  ];
+  const all = BS.breakdown(bets, { period: 'all', today: '2026-12-05', bankroll0: 100, comps: { E0: 'Premier League', F1: 'Ligue 1' } });
+  assert.strictEqual(all.total.n, 4); near(all.total.staked, 50); near(all.total.profit, 5 - 10 - 10 + 9.8); assert.ok(all.total.small);
+  assert.deepStrictEqual(all.byOdds.map(r => [r.label, r.n]), [['< 1,5', 1], ['1,5 - 2', 1], ['3 - 5', 1], ['> 5', 1]]);
+  assert.deepStrictEqual(all.byWeekday.map(r => [r.label, r.n]), [['Mercredi', 1], ['Vendredi', 1], ['Samedi', 2]]);
+  assert.deepStrictEqual(all.byComp.map(r => [r.label, r.n]).sort(), [['Ligue 1', 1], ['Non rattaché', 1], ['Premier League', 2]]);
+  const m1 = all.byMarket.find(r => r.key === '1'); assert.strictEqual(m1.n, 2); near(m1.hit, 1); near(m1.clv, (10 * 0.05 + 20 * -0.03) / 30);
+  assert.strictEqual(BS.breakdown(bets, { period: '7', today: '2026-12-05' }).total.n, 3);   // 28/11 est à 7 jours pile : exclu
+  assert.strictEqual(BS.breakdown(bets, { period: '7', today: '2026-12-04' }).total.n, 3);   // 28/11 inclus ; le 05/12 est dans le futur : exclu
+  assert.strictEqual(BS.breakdown(bets, { period: '30', today: '2026-12-05' }).total.n, 4);
+  assert.deepStrictEqual(all.curve.map(c => Math.round(c.bankroll * 10) / 10), [100, 109.8, 99.8, 89.8, 94.8]);
+  const w7 = BS.breakdown(bets, { period: '7', today: '2026-12-05', bankroll0: 100 });
+  assert.deepStrictEqual(w7.curve.map(c => Math.round(c.bankroll * 10) / 10), [109.8, 99.8, 89.8, 94.8]);   // départ = capital + profit avant la période
+});
+t('Limites de perte : jour (00:00), semaine (lundi), bornes de date, avertissements non bloquants', () => {
+  assert.strictEqual(BS.weekStart('2026-12-06'), '2026-11-30');                 // dimanche -> lundi précédent
+  assert.strictEqual(BS.weekStart('2026-11-30'), '2026-11-30');                 // lundi -> lui-même
+  assert.strictEqual(BS.weekStart('2026-12-07'), '2026-12-07');
+  const B = (date, stake, status) => ({ date, stake, odd: 2, status });
+  const bets = [B('2026-12-05', 30, 'lost'), B('2026-12-05', 10, 'won'), B('2026-12-04', 25, 'lost'), B('2026-11-30', 15, 'lost'), B('2026-11-29', 100, 'lost'), B('2026-12-05', 8, 'pending')];
+  const st = BS.limitStatus(bets, { day: 20, week: 60, maxStake: 50 }, '2026-12-05');
+  near(st.day.loss, 20); assert.ok(st.day.reached && !st.day.exceeded); near(st.day.pending, 8);   // 30 perdus - 10 gagnés = 20 = limite : atteinte
+  near(st.week.loss, 60); assert.ok(st.week.reached);                           // 20 + 25 + 15 ; le dimanche 29/11 (semaine précédente) est exclu
+  assert.ok(BS.limitStatus(bets, { day: 19 }, '2026-12-05').day.exceeded);
+  assert.ok(!BS.limitStatus(bets, { day: 21 }, '2026-12-05').day.reached);
+  assert.strictEqual(BS.limitStatus(bets, { week: 1 }, '2026-12-07').week.loss, 0);   // lundi suivant : nouvelle semaine
+  assert.strictEqual(BS.limitStatus(bets, { week: 1 }, '2026-12-06').week.loss, 60);  // dimanche : encore la même semaine
+  assert.ok(!BS.limitStatus(bets, {}, '2026-12-05').any);
+  assert.strictEqual(BS.limitStatus([B('2026-12-04', 90, 'lost')], { day: 50 }, '2026-12-05').day.loss, 0);   // la veille ne compte pas dans le jour
+  assert.strictEqual(BS.checkNewBet([], { day: 50, week: 100, maxStake: 20 }, { stake: 10, date: '2026-12-05' }, '2026-12-05').length, 0);
+  assert.strictEqual(BS.checkNewBet([], { maxStake: 20 }, { stake: 25, date: '2026-12-05' }, '2026-12-05').length, 1);
+  const w = BS.checkNewBet(bets, { day: 100, week: 80 }, { stake: 15, date: '2026-12-05' }, '2026-12-05');
+  assert.strictEqual(w.length, 1); assert.ok(/semaine/.test(w[0]));             // semaine : 60 perdus + 8 en cours + 15 = 83 > 80 ; jour : 43 < 100
+  assert.throws(() => BS.cleanLimits({ day: -5 })); assert.strictEqual(BS.cleanLimits({ day: 0, week: '' }).day, null);
+});
+t('Migration bets.json : limites ajoutées sans toucher aux paris ; vue avec CLV et championnat', () => {
+  const d = Bets.migrate({ bankrolls: [{ id: 'a', name: 'A', bankroll0: 50 }], active: 'a', bets: [{ id: '1', bankrollId: 'a', stake: 5 }] });
+  assert.deepStrictEqual(d.bankrolls[0].limits, { day: null, week: null, maxStake: null }); assert.strictEqual(d.bets.length, 1);
+  const old = Bets.migrate({ bankroll0: 80, bets: [{ id: 'x', stake: 1 }] });
+  assert.strictEqual(old.bankrolls[0].bankroll0, 80); assert.strictEqual(old.bets[0].bankrollId, 'main'); assert.ok(old.bankrolls[0].limits);
+  const bet = { id: '1', bankrollId: 'a', stake: 5, odd: 2, market: '1', status: 'won', date: '2026-12-05', matchId: 'm1', label: 'x' };
+  const v = Bets.view({ ...d, bets: [bet] }, 'a', { today: '2026-12-05', matchOf: () => ({ comp: 'E0', date: '2026-12-01', closing: { h: 2, d: 4, a: 4 } }), comps: { E0: 'PL' } });
+  assert.strictEqual(v.bets[0].comp, 'E0'); near(v.bets[0].clv, 0); near(v.clv.avg, 0); assert.strictEqual(v.breakdown.byComp[0].label, 'PL');
+});
+t('Repos : jours depuis le dernier match, matchs sur 14 jours, uniquement le passé', () => {
+  const F = (date, comp = 'E0') => ({ date, comp, home: 'A', away: 'B' });
+  const list = [F('2026-11-10'), F('2026-11-22'), F('2026-11-25', 'CL'), F('2026-11-29'), F('2026-12-02', 'CL'), F('2026-12-10')];   // le dernier est postérieur au match testé
+  const r = Ctx.restInfo(list, '2026-12-05');
+  assert.strictEqual(r.days, 3); assert.ok(r.tired);                            // 2 -> 5 décembre : 3 jours
+  assert.strictEqual(r.n14, 4); assert.ok(r.heavy);                             // 22/11, 25/11, 29/11, 02/12 (10/11 hors 14 jours, 10/12 futur)
+  const r2 = Ctx.restInfo(list, '2026-12-06'); assert.strictEqual(r2.days, 4); assert.ok(!r2.tired);
+  assert.strictEqual(Ctx.restInfo(list, '2026-11-10').days, null);              // rien avant : inconnu
+  assert.strictEqual(Ctx.restInfo([F('2026-12-05')], '2026-12-05').days, null); // un match du même jour n'est pas compté
+  const up = [{ id: 'n1', date: '2026-12-08', comp: 'E0' }, { id: 'n2', date: '2026-12-09', comp: 'EL', home: 'A', away: 'Z' }, { id: 'n3', date: '2026-12-20', comp: 'CL' }];
+  assert.strictEqual(Ctx.nextEuro(up, '2026-12-05', 'x').days, 4);             // européen dans 4 jours : signalé
+  assert.strictEqual(Ctx.nextEuro(up, '2026-12-04', 'x'), null);                // 5 jours : trop loin
+  assert.strictEqual(Ctx.nextEuro(up, '2026-12-05', 'n2'), null);               // le match testé lui-même est ignoré
+});
+t('Enjeu : titre, Europe, ventre mou, maintien et « plus rien à jouer » (impossible mathématiquement)', () => {
+  // Premier League fictive : 20 clubs, 38 journées ; 34 jouées, donc 12 points au maximum à prendre. 3 relégués (17e = dernier sauvé).
+  const pts = [80, 70, 64, 60, 55, 52, 50, 48, 46, 45, 44, 43, 42, 40, 38, 33, 31, 30, 28, 20];
+  const mk = ov => pts.map((p, i) => ({ team: 'T' + (i + 1), pts: ov['T' + (i + 1)] ?? p, p: 34, gd: 50 - i * 5, gf: 60 - i }));
+  const E = (team, ov = {}) => Ctx.enjeu(mk(ov), team, 'E0', '2526');
+  assert.strictEqual(E('T1').tag, 'title'); assert.strictEqual(E('T1').label, 'Course au titre');   // le 2e (70 + 12 = 82) peut encore le rattraper
+  assert.strictEqual(E('T1', { T2: 66 }).tag, 'none');                          // 66 + 12 = 78 < 80 et plus de 4 pts d'avance sur la 4e place : tout est joué
+  assert.strictEqual(E('T3').tag, 'top');                                       // titre hors de portée (80 > 64 + 12), 4e place encore disputée
+  assert.strictEqual(E('T4').label, 'Lutte pour l\'Europe');
+  assert.strictEqual(E('T5').tag, 'mid');                                       // à 5 pts de la 4e place avec 4 matchs : ventre mou
+  assert.strictEqual(E('T10').tag, 'none'); assert.strictEqual(E('T10').label, 'Plus rien à jouer');   // ni Europe, ni titre (max 57), ni relégation (15 clubs max peuvent le rejoindre < 17)
+  assert.strictEqual(E('T17').tag, 'rel'); assert.strictEqual(E('T20').tag, 'rel');
+  assert.strictEqual(E('T20', { T20: 17 }).tag, 'none');                        // 17 + 12 = 29 < 30 : 18 clubs au-dessus, relégation certaine
+  assert.strictEqual(E('T10').rem, 4); assert.strictEqual(E('T1').gapFirst, -10); assert.strictEqual(E('T5').gapTop, 5); assert.strictEqual(E('T17').gapRel, 1);
+  assert.strictEqual(Ctx.enjeu(mk({}).map(r => ({ ...r, p: 2 })), 'T3', 'E0', '2526').tag, 'mid');   // début de saison : pas d'enjeu
+  assert.strictEqual(Ctx.enjeu(mk({}), 'ZZ', 'E0', '2526'), null); assert.strictEqual(Ctx.enjeu(mk({}), 'T1', 'CL', '2526'), null);
+  // Règles par championnat
+  for (const c of ['E0', 'E1', 'SP1', 'SP2', 'I1', 'I2', 'D1', 'D2', 'F1', 'F2']) assert.ok(Ctx.rulesFor(c, '2526').n >= 18 && Ctx.rulesFor(c, '2526').rel >= 2, c);
+  assert.strictEqual(Ctx.rulesFor('F1', '2526').n, 18); assert.strictEqual(Ctx.rulesFor('F1', '2223').n, 20);
+  assert.strictEqual(Ctx.rulesFor('SP2', '2526').rel, 4); assert.strictEqual(Ctx.rulesFor('D1', '2526').relPO, 1);
+  const L2 = Array.from({ length: 18 }, (_, i) => ({ team: 'F' + i, pts: 60 - i * 3, p: 30, gd: 0, gf: 0 }));   // Ligue 2 : montée
+  assert.strictEqual(Ctx.enjeu(L2, 'F2', 'F2', '2526').tag, 'up'); assert.strictEqual(Ctx.enjeu(L2, 'F2', 'F2', '2526').label, 'Lutte pour la montée');
+});
+t('Contexte réel : /api/match expose repos et enjeu, les lignes de match les signalent', () => {
+  const up = Store.S.matches.find(m => m.status !== 'FINISHED' && m.comp === 'E0');
+  if (!up) return;
+  const c = handle('GET', '/api/match', { id: up.id }).json.context;
+  for (const side of ['home', 'away']) assert.ok(c[side].rest && 'days' in c[side].rest && 'n14' in c[side].rest);
+  assert.ok(c.home.enjeu && c.home.enjeu.rank >= 1 && ['title', 'top', 'rel', 'mid', 'none'].includes(c.home.enjeu.tag));
+  const list = handle('GET', '/api/matches', { when: 'upcoming', limit: '50' }).json.matches; assert.ok(list.every(x => x.fx === null || x.fx.fatigue || x.fx.enjeu));
+  assert.strictEqual(handle('GET', '/api/matchfind', { q: up.home.slice(0, 4), date: up.date }).status, 200);
+  const chk = handle('POST', '/api/bets/check', {}, { stake: 5, date: up.date }).json; assert.ok(Array.isArray(chk.warnings));
+});
+
 console.log(`\n${n} tests OK`);

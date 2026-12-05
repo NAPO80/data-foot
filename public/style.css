@@ -131,3 +131,12 @@ td .row{flex-wrap:nowrap;white-space:nowrap}
 
 /* Pourcentages des indicateurs sans retour à la ligne */
 td.n b{white-space:nowrap}
+
+/* Limites de perte, CLV et contexte de match */
+.limitbar{border:1px solid var(--line);background:var(--card);border-radius:var(--r);padding:8px 14px;margin:0 0 var(--gap);font-size:var(--fs-sm)}
+.limitbar.red{border-color:#7a2a2a;background:#3b1d1d;color:#f3c4c2}
+.limitwarn{border:2px solid var(--bad);background:#3b1d1d;color:#f3c4c2;border-radius:var(--r-sm);padding:10px 14px;margin:8px 0;font-size:var(--fs-sm);white-space:normal;min-width:260px;max-width:560px}
+.limitwarn ul{margin:6px 0;padding-left:18px}
+button.danger{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:600}
+.ctxwarn{color:var(--warn);font-weight:600}
+.fx{display:inline-block;font-size:var(--fs-xs);color:var(--mut);cursor:help}.fx.warn{color:var(--warn)}

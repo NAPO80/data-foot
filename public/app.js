@@ -105,6 +105,8 @@ document.addEventListener('click', e => {
 
 const relBadge = r => (r ? `<span class="pill ${r.ok ? 'v' : 'warn'}" title="Matchs analysés : ${r.nHome} (domicile), ${r.nAway} (extérieur)">${r.ok ? 'fiable (≥10 matchs)' : 'peu de données'}</span>` : '');
 
+// Indicateurs discrets : fatigue (repos court / calendrier chargé) et enjeu fort ; détail dans l'infobulle.
+const fxIcons = fx => (fx ? `${fx.fatigue ? ` <span class="fx warn" title="Fatigue : ${esc(fx.fatigue)}">⏱</span>` : ''}${fx.enjeu ? ` <span class="fx" title="Enjeu fort : ${esc(fx.enjeu)}">⚑</span>` : ''}` : '');
 function matchRow(m) {
   const mid = enc(m.id), fin = m.status === 'FINISHED';
   const res = fin
@@ -113,7 +115,7 @@ function matchRow(m) {
   const edge = m.bestEdge != null && m.bestEdge >= 0.05 ? ` <span class="pill v" title="Écart modèle / cote, à prendre avec prudence">marge ${pc(m.bestEdge)}</span>` : '';
   return `<a class="mrow${m.live ? ' live' : ''}" href="#/match/${mid}">
     <div class="mtime">${m.time ? `<b>${esc(m.time)}</b>` : ''}<span>${dFr(m.date)}</span>${m.live ? '<span class="livebadge">EN DIRECT</span>' : ''}<span data-live="${esc(m.id)}"></span></div>
-    <div class="mteams"><div class="tl">${tname(m.home)}</div><div class="tl">${tname(m.away)}</div><div class="small muted">${esc(m.compName)}${roundLbl(m.round)}${m.hasOdds ? ' · cotes' : ''}${edge} ${fin ? '' : relBadge(m.rel)}</div><div class="small" data-live-ev="${esc(m.id)}"></div></div>
+    <div class="mteams"><div class="tl">${tname(m.home)}</div><div class="tl">${tname(m.away)}</div><div class="small muted">${esc(m.compName)}${roundLbl(m.round)}${m.hasOdds ? ' · cotes' : ''}${edge} ${fin ? '' : relBadge(m.rel)}${fxIcons(m.fx)}</div><div class="small" data-live-ev="${esc(m.id)}"></div></div>
     <div class="mres">${res}</div></a>`;
 }
 
@@ -259,6 +261,29 @@ async function pageEquipe(name, p) {
 const MT_TABS = [['prono', 'Prono'], ['stats', 'Stats'], ['minutes', 'Minutes'], ['compos', 'Compos'], ['h2h', 'Face-à-face']];
 function oddsCell(o) { return o ? f1(o) : '–'; }
 
+// Bloc « Contexte » : repos, charge du calendrier, match européen proche, enjeu au classement.
+const cName = code => (COMPS.find(c => c.code === code) || {}).name || code;
+function contextHtml(c) {
+  if (!c) return '';
+  const pts = n => `${Math.abs(n)} pt${Math.abs(n) > 1 ? 's' : ''}`;
+  const one = x => {
+    const r = x.rest, e = x.enjeu, w = t => `<td class="n ctxwarn">${t}</td>`, ok = t => `<td class="n">${t}</td>`;
+    const lines = e ? [
+      e.rank === 1 ? `en tête, ${e.gapFirst <= 0 ? pts(e.gapFirst) + ' d\'avance sur le 2e' : ''}` : `à ${pts(e.gapFirst)} du leader`,
+      e.gapTop > 0 ? `à ${pts(e.gapTop)} des ${e.topKind} (${e.topPlaces} premiers)` : `dans les ${e.topKind} (${e.topPlaces} premiers), ${pts(e.gapTop)} d'avance`,
+      e.gapRel >= 0 ? `${pts(e.gapRel)} d'avance sur la zone de relégation` : `dans la zone de relégation, à ${pts(e.gapRel)} du maintien`,
+    ] : [];
+    return `<div class="card"><b>${esc(x.team)}</b><table><tbody>
+      <tr><td>Repos depuis le dernier match</td>${r.days == null ? ok('inconnu') : (r.tired ? w : ok)(`${r.days} jour${r.days > 1 ? 's' : ''}${r.tired ? ' (court)' : ''}`)}</tr>
+      <tr><td>Matchs sur les 14 derniers jours</td>${(r.heavy ? w : ok)(r.n14 + (r.heavy ? ' (chargé)' : ''))}</tr>
+      ${x.euro ? `<tr><td>Match européen dans les 4 jours</td>${w(`${esc(cName(x.euro.comp))}, dans ${x.euro.days} j`)}</tr>` : ''}
+      ${e ? `<tr><td>Enjeu</td>${ok(`<span class="pill ${e.score === 2 ? 'v' : e.score === 0 ? 'n' : ''}">${esc(e.label)}</span>`)}</tr>
+      <tr><td>${esc(e.compName)}</td>${ok(`${e.rank}<sup>e</sup> · ${e.pts} pts · ${e.rem} match${e.rem > 1 ? 's' : ''} restant${e.rem > 1 ? 's' : ''}`)}</tr>` : '<tr><td>Enjeu</td><td class="n muted">classement indisponible</td></tr>'}
+    </tbody></table>${lines.length ? `<ul class="small muted" style="margin:6px 0 0;padding-left:18px">${lines.filter(Boolean).map(l => `<li>${l}</li>`).join('')}</ul>` : ''}</div>`;
+  };
+  return `<h2>Contexte</h2><div class="grid g2">${one(c.home)}${one(c.away)}</div>
+    <p class="small muted">En orange : repos de 3 jours ou moins, 4 matchs ou plus en 14 jours, match européen dans les 4 jours. Repos = jours depuis le dernier match terminé de la base (championnats et coupes d'Europe ; les coupes nationales n'y figurent pas). Enjeu : classement à la date du match, règles de relégation / places européennes / montée approximatives (« plus rien à jouer » = impossible mathématiquement d'atteindre ou de perdre une place clé).</p>`;
+}
 async function pageMatch(id) {
   const d = await j(`/api/match?id=${enc(id)}`);
   const m = d.match, p = d.pred;
@@ -330,7 +355,7 @@ async function pageMatch(id) {
   <p class="muted" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${compLogo(m.comp, m.compName)} ${esc(m.compName)}${roundLbl(d.round)} · ${dFr(m.date)} ${esc(m.time || '')} ${m.status === 'FINISHED' ? '' : relBadge(d.rel)} ${m.status === 'FINISHED' ? `· <b class="score">Résultat : ${m.hg} - ${m.ag}</b>` : `<span data-live="${esc(m.id)}" data-big="1"></span>`}</p>
   ${m.status === 'FINISHED' ? '' : `<div data-live-ev="${esc(m.id)}" data-big="1" data-home="${esc(m.home)}" data-away="${esc(m.away)}"></div>`}
   <div class="tabs row mtabs" role="tablist">${MT_TABS.map(([k, l]) => `<button type="button" data-mt="${k}" class="${k === defTab ? 'on' : ''}">${l}</button>`).join('')}</div>
-  <div class="mpanel" data-p="prono" ${defTab === 'prono' ? '' : 'hidden'}>${predHtml}${eloHtml}${ccHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile"></div>' : ''}</div>
+  <div class="mpanel" data-p="prono" ${defTab === 'prono' ? '' : 'hidden'}>${predHtml}${eloHtml}${contextHtml(d.context)}${ccHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile"></div>' : ''}</div>
   <div class="mpanel" data-p="stats" ${defTab === 'stats' ? '' : 'hidden'}><div id="lstats"></div>${lsHtml}
   <h2>Comparaison des équipes</h2>
   <div class="card scroll"><table><thead><tr><th class="n">${esc(m.home)} (domicile)</th><th></th><th class="n">${esc(m.away)} (extérieur)</th></tr></thead><tbody>
@@ -379,9 +404,9 @@ async function pageMatch(id) {
       const stake = +inp.value;
       if (!(stake > 0)) return notify('Mise invalide');
       okB.disabled = true;
-      post('/api/bets', { label: `${m.home} - ${m.away}`, market: b.dataset.add, odd: +b.dataset.odd, stake, date: m.date, matchId: m.id })
+      placeBet({ label: `${m.home} - ${m.away}`, market: b.dataset.add, odd: +b.dataset.odd, stake, date: m.date, matchId: m.id }, box)
         .then(() => { box.textContent = `ajouté (${stake} €)`; notify('Pari ajouté'); })
-        .catch(e => { okB.disabled = false; notify(e.message); });
+        .catch(e => { okB.disabled = false; if (e.message !== 'annulé') notify(e.message); });
     };
     okB.onclick = send;
     inp.onkeydown = e => { if (e.key === 'Enter') send(); if (e.key === 'Escape') noB.onclick(); };
@@ -433,37 +458,129 @@ async function pageValue(p) {
 }
 
 const MARKETS = [['1', 'Victoire domicile (1)'], ['N', 'Nul (N)'], ['2', 'Victoire extérieur (2)'], ['O2.5', 'Plus de 2,5'], ['U2.5', 'Moins de 2,5'], ['BTTS', 'Les deux marquent'], ['NoBTTS', 'Une équipe ne marque pas'], ['Autre', 'Autre']];
+const eur = x => (x == null ? '–' : `${Number(x).toFixed(Number(x) % 1 ? 2 : 0).replace('.', ',')} €`);
+const sgnPc = (x, d = 1) => (x == null ? '–' : `${x >= 0 ? '+' : ''}${pc(x, d)}`);
+const JIS = 'Joueurs Info Service : 09 74 75 13 13 (gratuit, anonyme)';
+
+// ---------- Limites de perte (jeu responsable) ----------
+// Bandeau : perte nette du jour / de la semaine (lundi) contre les limites de la bankroll ; rouge si atteinte ou dépassée.
+function limitBanner(d) {
+  const ls = d && d.limitStatus;
+  if (!ls || !ls.any) return '';
+  const part = (name, x) => (x.limit == null ? '' : `<span>${name} : <b>${eur(x.loss)}</b> / limite ${eur(x.limit)}${x.pending ? ` <span class="muted">(+ ${eur(x.pending)} en cours)</span>` : ''}${x.exceeded ? ' · dépassée' : x.reached ? ' · atteinte' : ''}</span>`);
+  const red = ls.day.reached || ls.week.reached;
+  return `<div class="limitbar${red ? ' red' : ''}" role="${red ? 'alert' : 'status'}"><div class="row" style="gap:6px 18px">${part('Perte du jour', ls.day)}${part('Perte de la semaine', ls.week)}${ls.maxStake != null ? `<span>Mise max. par pari : <b>${eur(ls.maxStake)}</b></span>` : ''}</div>
+    ${red ? `<div style="margin-top:4px"><b>Limite de perte atteinte.</b> Faites une pause : c'est votre décision, rien n'est bloqué.<div class="small">${JIS}</div></div>` : ''}</div>`;
+}
+// Avertissement visible avant un ajout qui dépasserait une limite ; confirmation en 2 clics (confirm() est bloqué dans certains navigateurs).
+function askLimits(warnings, host) {
+  return new Promise(res => {
+    const box = document.createElement('div');
+    box.className = 'limitwarn'; box.setAttribute('role', 'alert');
+    box.innerHTML = `<b>Attention : limite de jeu responsable</b><ul>${warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul><div class="small">${JIS}</div>
+      <div class="row" style="margin-top:6px"><button type="button" class="danger">Ajouter quand même</button><button type="button">Annuler</button></div>`;
+    host.insertAdjacentElement('afterend', box);
+    const [yes, no] = box.querySelectorAll('button');
+    yes.onclick = () => { box.remove(); res(true); };
+    no.onclick = () => { box.remove(); res(false); };
+    box.scrollIntoView({ block: 'nearest' });
+  });
+}
+// Ajout d'un pari avec contrôle des limites (jamais bloquant : l'utilisateur confirme).
+async function placeBet(payload, host) {
+  const c = await post('/api/bets/check', { bankrollId: payload.bankrollId, stake: payload.stake, date: payload.date });
+  if (c.warnings.length && !(await askLimits(c.warnings, host))) throw new Error('annulé');
+  return post('/api/bets', payload);
+}
+
+// Courbe de bankroll (SVG fait main) : points = fin de chaque pari terminé, ligne pointillée = capital de départ de la période.
+function bankrollSvg(curve) {
+  if (curve.length < 2) return '<p class="muted small">Pas assez de paris terminés pour tracer une courbe.</p>';
+  const W = 640, H = 180, P = 10, v = curve.map(c => c.bankroll), lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+  const x = i => P + (i / (curve.length - 1)) * (W - 2 * P), y = b => H - P - ((b - lo) / span) * (H - 2 * P);
+  const pts = curve.map((c, i) => `${x(i).toFixed(1)},${y(c.bankroll).toFixed(1)}`).join(' '), last = v[v.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Évolution de la bankroll" style="background:var(--card2);border-radius:8px">
+    <line x1="${P}" x2="${W - P}" y1="${y(v[0]).toFixed(1)}" y2="${y(v[0]).toFixed(1)}" stroke="#4b5666" stroke-dasharray="4 4"/>
+    <polyline fill="none" stroke="${last >= v[0] ? '#4cc38a' : '#e5645f'}" stroke-width="2" points="${pts}"/>
+    <text x="${P + 4}" y="14" fill="#8b98a8" font-size="11">max ${hi.toFixed(0)} €</text><text x="${P + 4}" y="${H - 14}" fill="#8b98a8" font-size="11">min ${lo.toFixed(0)} €</text>
+    <text x="${W - P - 4}" y="14" fill="#8b98a8" font-size="11" text-anchor="end">${dFr(curve[0].date)} → ${dFr(curve[curve.length - 1].date)} · ${curve.length - 1} paris</text></svg>`;
+}
+const clvTxt = (c, st) => (c != null ? `<span class="${c >= 0 ? 'pos' : 'neg'}">${sgnPc(c)}</span>` : st === 'pending' ? '<span class="pill warn" title="Cote de clôture pas encore publiée (les fichiers football-data arrivent quelques jours après le match)">en attente</span>' : '<span class="muted">–</span>');
+function roiTable(title, rows, first) {
+  return `<h3 class="small muted" style="margin:14px 0 6px">${title}</h3><div class="card scroll"><table><thead><tr><th>${first}</th><th class="n">Paris</th><th class="n">Mise</th><th class="n">Profit</th><th class="n">ROI</th><th class="n">Réussite</th><th class="n" title="Closing Line Value moyenne, pondérée par la mise">CLV moy.</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${esc(r.label)}${r.small ? ' <span class="pill warn" title="Moins de 30 paris : le résultat peut s\'expliquer par la chance">échantillon trop petit</span>' : ''}</td><td class="n">${r.n}</td><td class="n">${money(r.staked)}</td><td class="n ${r.profit >= 0 ? 'pos' : 'neg'}">${money(r.profit)}</td><td class="n">${roiTxt(r.roi)}</td><td class="n">${pc(r.hit)}</td><td class="n">${r.clv != null ? `${clvTxt(r.clv)} <span class="small muted">(${r.clvN})</span>` : '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Aucun pari terminé sur la période.</td></tr>'}</tbody></table></div>`;
+}
+
 async function pageParis() {
-  const d = await j('/api/bets');
-  const s = d.stats, sel = d.bankrolls.find(b => b.id === d.selected);
+  const period = lsGet('df.parisPeriod', 'all');
+  const d = await j(`/api/bets?period=${period}`);
+  const s = d.stats, sel = d.bankrolls.find(b => b.id === d.selected), br = d.breakdown;
   const stLabel = { pending: 'En cours', won: 'Gagné', lost: 'Perdu', void: 'Remboursé' };
   $app.innerHTML = `<h1>Mes paris</h1>
   <div class="row" style="margin-bottom:10px">${d.bankrolls.map(b => `<button class="${b.id === d.active ? 'primary' : ''}" data-act="${esc(b.id)}" title="Choisir comme bankroll active">${esc(b.name)} · ${money(b.stats.bankroll)}</button>`).join('')}
     <button class="sm" id="bk-new">+ Nouvelle</button><button class="sm" id="bk-ren">Renommer</button><button class="sm" id="bk-del" ${d.bankrolls.length < 2 ? 'disabled' : ''}>Supprimer</button></div>
   <div id="bk-panel"></div>
-  <p class="small muted">Bankroll active : <b>${esc(sel.name)}</b> (les nouveaux paris, y compris depuis la page d'un match, y sont ajoutés).</p>
+  ${limitBanner(d)}
+  <p class="small muted">Bankroll active : <b>${esc(d.bankrolls.find(b => b.id === d.active).name)}</b> (les nouveaux paris, y compris depuis la page d'un match, y sont ajoutés).${d.selected !== d.active ? ` Affichée : <b>${esc(sel.name)}</b>.` : ''}</p>
   <div class="grid g4">
     <div class="card kpi">${money(s.bankroll)}<small>Bankroll (départ ${money(s.bankroll0)})</small></div>
     <div class="card kpi ${s.profit >= 0 ? 'pos' : 'neg'}">${money(s.profit)}<small>Profit / perte</small></div>
     <div class="card kpi">${s.roi == null ? '–' : pc(s.roi, 1)}<small>ROI (sur paris terminés)</small></div>
     <div class="card kpi">${s.hitRate == null ? '–' : pc(s.hitRate)}<small>Taux de réussite (${s.won}/${s.settled})</small></div>
   </div>
+  <div class="card"><div class="row" style="gap:6px 18px"><span><b>CLV moyenne</b> (pondérée par la mise) : ${d.clv.avg == null ? '<b>–</b>' : `<b class="${d.clv.avg >= 0 ? 'pos' : 'neg'}">${sgnPc(d.clv.avg)}</b>`} <span class="muted small">sur ${d.clv.n} pari(s)${d.clv.pending ? `, ${d.clv.pending} en attente de la cote de clôture` : ''}</span></span></div>
+    <p class="small muted" style="margin:6px 0 0">CLV (Closing Line Value) = cote prise / cote de clôture « juste » (marge du bookmaker retirée) - 1. Une CLV moyenne positive sur beaucoup de paris est le meilleur signe d'un parieur gagnant, plus fiable que le ROI à court terme (qui dépend beaucoup de la chance). Calculée pour les paris rattachés à un match (1, N, 2, +/-2,5) ; les cotes de clôture arrivent quelques jours après le match.</p></div>
   <h2>Ajouter un pari</h2>
-  <form id="bf" class="card row">
+  <div class="card"><div class="row small" style="margin-bottom:6px"><span class="muted">Rattacher à un match (facultatif, ±3 jours) :</span><input id="mf-q" placeholder="Équipe..." style="width:150px" aria-label="Rechercher une équipe"><input id="mf-d" type="date" aria-label="Date autour de laquelle chercher"><button type="button" class="sm" id="mf-go">Chercher</button><span id="mf-sel"></span></div>
+  <div id="mf-res" class="row small" style="margin-bottom:8px;gap:4px"></div>
+  <form id="bf" class="row">
     <input name="label" placeholder="Match (ex. Arsenal - Chelsea)" required maxlength="120" style="flex:2;min-width:180px">
     <select name="market">${MARKETS.map(m => `<option value="${m[0]}">${m[1]}</option>`).join('')}</select>
     <input name="odd" type="number" step="0.01" min="1.01" placeholder="Cote" required style="width:90px">
     <input name="stake" type="number" step="0.01" min="0.01" placeholder="Mise €" required style="width:100px">
     <button class="primary">Ajouter</button>
-  </form>
+  </form></div>
   <div class="row small muted" style="margin-bottom:10px">Capital de départ : <input id="b0" type="number" min="0" step="1" value="${s.bankroll0}" style="width:100px"><button id="b0s" class="sm">Enregistrer</button> · disponible hors paris en cours : ${money(s.available)}</div>
-  <div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th>Marché</th><th class="n">Cote</th><th class="n">Mise</th><th>Statut</th><th></th></tr></thead><tbody>
-  ${d.bets.map(b => `<tr><td class="small muted">${dFr(b.date)}</td><td>${esc(b.label)}</td><td>${esc(b.market)}</td><td class="n">${f1(b.odd)}</td><td class="n">${money(b.stake)}</td>
+  <details class="card"><summary><b>Limites de perte (jeu responsable)</b> <span class="small muted">facultatives, pour la bankroll « ${esc(sel.name)} »</span></summary>
+    <div class="row" style="margin-top:8px"><label class="small">Perte max. par jour <input id="lm-day" type="number" min="0" step="1" value="${d.limits.day ?? ''}" style="width:90px"> €</label>
+    <label class="small">Perte max. par semaine (lundi) <input id="lm-week" type="number" min="0" step="1" value="${d.limits.week ?? ''}" style="width:90px"> €</label>
+    <label class="small">Mise max. par pari <input id="lm-max" type="number" min="0" step="1" value="${d.limits.maxStake ?? ''}" style="width:90px"> €</label><button id="lm-save" class="sm">Enregistrer</button></div>
+    <p class="small muted" style="margin:6px 0 0">Vide ou 0 = pas de limite. Perte = paris terminés de la période (gains déduits), selon la date du pari. Un avertissement apparaît à l'ajout d'un pari qui ferait dépasser une limite ; vous gardez toujours le dernier mot. ${JIS}.</p></details>
+  <div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th>Marché</th><th class="n">Cote</th><th class="n">Mise</th><th class="n" title="Closing Line Value : cote prise contre cote de clôture sans marge">CLV</th><th>Statut</th><th></th></tr></thead><tbody>
+  ${d.bets.map(b => `<tr><td class="small muted">${dFr(b.date)}</td><td>${b.matchId ? `<a href="#/match/${enc(b.matchId)}">${esc(b.label)}</a>` : esc(b.label)}</td><td>${esc(b.market)}</td><td class="n">${f1(b.odd)}</td><td class="n">${money(b.stake)}</td><td class="n">${clvTxt(b.clv, b.clvState)}</td>
    <td><span class="pill ${b.status === 'won' ? 'v' : b.status === 'lost' ? 'd' : ''}">${stLabel[b.status]}</span></td>
-   <td class="row">${b.status === 'pending' ? `<button class="sm" data-st="won" data-id="${b.id}">Gagné</button><button class="sm" data-st="lost" data-id="${b.id}">Perdu</button><button class="sm" data-st="void" data-id="${b.id}">Remboursé</button>` : `<button class="sm" data-st="pending" data-id="${b.id}">Rouvrir</button>`}<button class="sm" data-del="${b.id}">Suppr.</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Aucun pari dans cette bankroll.</td></tr>'}</tbody></table></div>
+   <td class="row">${b.status === 'pending' ? `<button class="sm" data-st="won" data-id="${b.id}">Gagné</button><button class="sm" data-st="lost" data-id="${b.id}">Perdu</button><button class="sm" data-st="void" data-id="${b.id}">Remboursé</button>` : `<button class="sm" data-st="pending" data-id="${b.id}">Rouvrir</button>`}<button class="sm" data-del="${b.id}">Suppr.</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">Aucun pari dans cette bankroll.</td></tr>'}</tbody></table></div>
+  <h2>ROI détaillé</h2>
+  <div class="row" style="margin-bottom:8px">${[['7', '7 jours'], ['30', '30 jours'], ['all', 'Tout']].map(([k, l]) => `<button class="sm ${k === br.period ? 'primary' : ''}" data-per="${k}">${l}</button>`).join('')}<span class="small muted">${br.total.n} pari(s) terminé(s) (gagnés / perdus ; remboursés et en cours exclus)</span></div>
+  ${br.total.n < 30 ? `<div class="note">Échantillon trop petit (${br.total.n} pari(s), moins de 30) : le ROI ci-dessous dépend surtout de la chance et ne prouve rien.</div>` : ''}
+  ${roiTable('Total', [br.total], 'Période')}
+  <div class="card">${bankrollSvg(br.curve)}</div>
+  ${roiTable('Par marché', br.byMarket, 'Marché')}${roiTable('Par championnat (paris rattachés à un match)', br.byComp, 'Championnat')}${roiTable('Par tranche de cote', br.byOdds, 'Cote')}${roiTable('Par jour de la semaine (date du pari)', br.byWeekday, 'Jour')}
   <p class="small muted">Suivi local, stocké dans data/bets.json. Rien n'est envoyé nulle part.</p>`;
   const wrap = fn => e => fn(e).then(() => route()).catch(er => { if (er.message !== 'annulé') notify(er.message); });
-  document.getElementById('bf').onsubmit = wrap(async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); await post('/api/bets', { ...f, odd: +f.odd, stake: +f.stake, bankrollId: d.selected }); });
+  // Rattachement facultatif à un match : recherche simple parmi les matchs à ±3 jours.
+  const form = document.getElementById('bf'), linked = {};
+  document.getElementById('mf-d').value = new Date().toLocaleDateString('sv');
+  const link = x => {
+    Object.assign(linked, x ? { matchId: x.id, date: x.date } : { matchId: null, date: null });
+    if (x) form.elements.label.value = `${x.home} - ${x.away}`;
+    document.getElementById('mf-sel').innerHTML = x ? `<span class="pill v">rattaché : ${esc(x.home)} - ${esc(x.away)}</span> <button type="button" class="sm" id="mf-clr">Détacher</button>` : '';
+    document.getElementById('mf-res').innerHTML = '';
+    const c = document.getElementById('mf-clr'); if (c) c.onclick = () => link(null);
+  };
+  const search = async () => {
+    try {
+      const r = await j(`/api/matchfind?q=${enc(document.getElementById('mf-q').value)}&date=${enc(document.getElementById('mf-d').value)}`);
+      const box = document.getElementById('mf-res');
+      box.innerHTML = r.matches.map((x, i) => `<button type="button" class="sm" data-i="${i}">${dFr(x.date)} ${esc(x.time || '')} ${esc(x.home)} - ${esc(x.away)}</button>`).join('') || '<span class="muted">Aucun match trouvé.</span>';
+      box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => link(r.matches[+b.dataset.i]));
+    } catch (e) { notify(e.message); }
+  };
+  document.getElementById('mf-go').onclick = search;
+  document.getElementById('mf-q').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); search(); } };
+  form.onsubmit = wrap(async e => { e.preventDefault(); const f = Object.fromEntries(new FormData(form)); await placeBet({ ...f, odd: +f.odd, stake: +f.stake, bankrollId: d.selected, ...(linked.matchId ? { matchId: linked.matchId, date: linked.date } : {}) }, form); });
+  document.getElementById('lm-save').onclick = wrap(() => post('/api/bets/limits', { id: d.selected, day: document.getElementById('lm-day').value, week: document.getElementById('lm-week').value, maxStake: document.getElementById('lm-max').value }));
+  $app.querySelectorAll('[data-per]').forEach(b => b.onclick = () => { lsSet('df.parisPeriod', b.dataset.per); route(); });
   document.getElementById('b0s').onclick = wrap(() => post('/api/bankroll', { id: d.selected, bankroll: +document.getElementById('b0').value }));
   $app.querySelectorAll('[data-act]').forEach(b => b.onclick = wrap(() => post('/api/bankrolls/active', { id: b.dataset.act })));
   // Création / renommage / suppression : formulaires dans la page (pas de prompt/confirm).
@@ -750,8 +867,8 @@ async function pageAlgo(id, p) {
     okB.onclick = () => {
       okB.disabled = true;
       const label = `${r.home} - ${r.away}` + (BET_MARKET[a.market] ? '' : ` (${meta.markets[a.market]})`);
-      post('/api/bets', { label, market: BET_MARKET[a.market] || 'Autre', odd: +oi.value, stake: +si.value, date: r.date, matchId: r.id })
-        .then(() => { box.textContent = 'ajouté à la bankroll active'; notify('Pari ajouté'); }).catch(e => { okB.disabled = false; notify(e.message); });
+      placeBet({ label, market: BET_MARKET[a.market] || 'Autre', odd: +oi.value, stake: +si.value, date: r.date, matchId: r.id }, box)
+        .then(() => { box.textContent = 'ajouté à la bankroll active'; notify('Pari ajouté'); }).catch(e => { okB.disabled = false; if (e.message !== 'annulé') notify(e.message); });
     };
   });
 }
@@ -791,8 +908,9 @@ async function pageAujourdhui() {
     <div class="mteams"><div class="tl">${tname(x.home)}</div><div class="tl">${tname(x.away)}</div><div class="small muted">${compLogo(x.comp, x.compName, 'sm')} ${esc(x.compName)} ${relBadge(x.rel)}</div></div>`;
   const valueRow = x => sub(x) + `<div><b>${esc(x.label)}</b> <span class="pill v">marge +${pc(x.edge, 1)}</span> ${starsHtml(x.conf)}<div class="small muted">Proba ${pc(x.p, 1)} · cote ${f1(x.odd)} · cote juste ${f1(x.fair)}</div>${x.stake != null ? `<div class="small">Mise conseillée <b>${money(x.stake)}</b> <span class="muted">(Kelly 1/4)</span></div>` : ''}${comboBtn(x, x.market, `${x.home} - ${x.away} : ${x.label}`)}</div></a>`;
   const safeRow = x => sub(x) + `<div><b>${esc(x.label)}</b> <span class="pill v">${pc(x.p)}</span> ${starsHtml(x.conf)}${pbar(x.p, 'g')}<div class="small muted">Cote juste ${f1(x.fair)}</div></div></a>`;
+  const bets = await j('/api/bets').catch(() => null);
   $app.innerHTML = `<h1>Aujourd'hui <span class="muted small">${dFr(d.today)}</span></h1>
-  <div class="filters">${favToggleBtn()}<span class="muted small">${d.total} match(s) aujourd'hui${only ? ' (filtre favoris actif)' : ''}</span></div>
+  ${limitBanner(bets)}<div class="filters">${favToggleBtn()}<span class="muted small">${d.total} match(s) aujourd'hui${only ? ' (filtre favoris actif)' : ''}</span></div>
   <h2>En direct</h2><div class="card" style="padding:0">${live.map(matchRow).join('') || empty('Aucun match en direct')}</div>
   <h2>Meilleurs value bets du jour</h2><p class="muted small">Triés par étoiles puis par marge ; marges au-delà de 30 % écartées (grosses cotes peu crédibles).</p><div class="card" style="padding:0">${value.map(valueRow).join('') || empty('Aucun value bet crédible aujourd\'hui (marge entre 3 et 30 % ; cotes disponibles seulement pour les grands championnats sur la semaine à venir)')}</div>
   <p class="small muted">Une marge positive vient d'un écart entre le modèle et la cote : cela peut être une erreur du modèle. Aucun gain garanti.</p>${starsNote}
@@ -828,9 +946,9 @@ async function pageFiabilite() {
   ${cmpRow('Global', g)}${d.compare.byComp.map(c => cmpRow(c.name, c)).join('')}</tbody></table>
   <p class="small muted">Plus c'est bas, mieux c'est. Cotes moyennes du marché, marge du bookmaker retirée. ${g.ouModel ? `Plus/moins 2,5 buts (global, ${g.nOU} matchs) : log-loss ${f1(g.ouModel.logLoss, 3)} (modèle) contre ${f1(g.ouMarket.logLoss, 3)} (cotes) ; 0,693 = pile ou face.` : ''}</p></div>
   <h2>Value bets passés</h2>
-  <div class="card scroll"><table><thead><tr><th>Marge minimale</th><th class="n">Paris</th><th class="n">Gagnés</th><th class="n">Profit (mise 1)</th><th class="n">ROI</th></tr></thead><tbody>
-  ${d.value.map(v => `<tr><td>${pc(v.min)}</td><td class="n">${v.n}</td><td class="n">${v.n ? pc(v.won / v.n, 1) : '–'}</td><td class="n">${f1(v.profit, 1)}</td><td class="n">${roiTxt(v.roi)}</td></tr>`).join('')}</tbody></table>
-  <p class="small muted">Simulation : à chaque match passé, mise de 1 unité sur chaque marché (1, N, 2, +/-2,5) dont la marge du modèle dépassait le seuil, aux cotes moyennes. Rétrospectif, sans garantie pour l'avenir.</p></div>`;
+  <div class="card scroll"><table><thead><tr><th>Marge minimale</th><th class="n">Paris</th><th class="n">Gagnés</th><th class="n">Profit (mise 1)</th><th class="n">ROI</th><th class="n" title="Cote du modèle / cote de clôture sans marge - 1, moyenne simple">CLV moy.</th></tr></thead><tbody>
+  ${d.value.map(v => `<tr><td>${pc(v.min)}</td><td class="n">${v.n}</td><td class="n">${v.n ? pc(v.won / v.n, 1) : '–'}</td><td class="n">${f1(v.profit, 1)}</td><td class="n">${roiTxt(v.roi)}</td><td class="n">${v.clv == null ? '–' : clvTxt(v.clv)}</td></tr>`).join('')}</tbody></table>
+  <p class="small muted">CLV = cote du modèle / cote de clôture sans marge - 1 : négative, le marché de clôture jugeait ces cotes moins bonnes que le modèle ne le croyait. Simulation : à chaque match passé, mise de 1 unité sur chaque marché (1, N, 2, +/-2,5) dont la marge du modèle dépassait le seuil, aux cotes moyennes. Rétrospectif, sans garantie pour l'avenir.</p></div>`;
 }
 
 // ---------- Constructeur de combiné ----------
@@ -864,8 +982,8 @@ async function pageCombine() {
     if (!(stake > 0)) return notify('Mise invalide');
     const label = `Combiné ${d.legs.length} : ${d.legs.map(l => `${l.home}-${l.away} ${l.market}`).join(' + ')}`.slice(0, 120);
     sv.disabled = true;
-    post('/api/bets', { label, market: 'Autre', odd: +t.odd.toFixed(2), stake, date: new Date().toISOString().slice(0, 10) })
-      .then(() => notify('Combiné enregistré dans Mes paris')).catch(e => { sv.disabled = false; notify(e.message); });
+    placeBet({ label, market: 'Autre', odd: +t.odd.toFixed(2), stake, date: new Date().toLocaleDateString('sv') }, sv)
+      .then(() => notify('Combiné enregistré dans Mes paris')).catch(e => { sv.disabled = false; if (e.message !== 'annulé') notify(e.message); });
   };
 }
 
