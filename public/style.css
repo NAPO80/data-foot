@@ -247,3 +247,12 @@ button.danger{background:var(--bad);border-color:var(--bad);color:#fff;font-weig
   footer{padding-bottom:var(--s4)}
   .limitwarn{min-width:0;max-width:100%}
 }
+
+/* Lot B : lien favoris, sélecteur d'équipe du comparateur */
+a.favlink{display:inline-flex;align-items:center;min-height:34px;padding:6px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--card2);color:var(--txt);text-decoration:none;font-size:var(--fs-sm)}
+a.favlink:hover{border-color:var(--star)}
+.tpick{position:relative;flex:1 1 220px;display:flex;flex-direction:column;gap:2px}
+.tsug{position:absolute;top:100%;left:0;right:0;z-index:20;padding:4px;margin:2px 0 0;display:flex;flex-direction:column;gap:2px;box-shadow:var(--sh2)}
+.tsug[hidden]{display:none}
+.tsug button{text-align:left;background:none;border:0;display:flex;justify-content:space-between;gap:8px}
+.tsug button:hover,.tsug button:focus-visible{background:var(--card2)}

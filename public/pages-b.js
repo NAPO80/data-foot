@@ -1,0 +1,255 @@
+'use strict';
+// Lot B : fil « Mes favoris », comparateur de forme, historique public du modèle, alertes value bets.
+// Chargé AVANT app.js : uniquement des déclarations de fonctions (les helpers d'app.js - j, esc, pc, bar... - sont lus à l'appel).
+
+const B_COL = ['var(--home)', 'var(--away)'];   // équipe A bleue, équipe B orange (comme domicile / extérieur)
+
+// ---------- Mes favoris ----------
+async function pageFavoris() {
+  const f = favs(), n = f.comp.length + f.team.length;
+  if (!n) {
+    $app.innerHTML = `<h1>Mes favoris</h1><div class="card"><p>Vous ne suivez encore aucune équipe ni aucun championnat.</p>
+      <p class="small muted">Cliquez sur l'étoile ☆ à côté d'une équipe (fiche équipe, page d'un match, cartes de match) ou d'un championnat (en-tête de groupe, classement) pour le suivre. Les favoris restent dans ce navigateur uniquement.</p>
+      <div class="row"><a href="#/matchs">Voir les matchs</a><a href="#/equipes">Choisir une équipe</a><a href="#/classements">Choisir un championnat</a></div></div>`;
+    return;
+  }
+  const d = await j('/api/favorites?' + new URLSearchParams({ teams: f.team.join('|'), comps: f.comp.join(',') }));
+  const cn = c => (COMPS.find(x => x.code === c) || {}).name || c;
+  const chips = [...f.comp.map(c => `<span class="row" style="gap:2px">${favStar('comp', c)}${compLogo(c, cn(c))}<a href="#/classements?comp=${enc(c)}">${esc(cn(c))}</a></span>`),
+    ...f.team.map(t => `<span class="row" style="gap:2px">${favStar('team', t)}${teamLink(t)}</span>`)];
+  const box = (rows, empty) => `<div class="card" style="padding:0">${rows.map(matchRow).join('') || `<p class="muted" style="padding:14px">${empty}</p>`}</div>`;
+  $app.innerHTML = `<h1>Mes favoris</h1>
+  <div class="card"><div class="row" style="gap:6px 18px">${chips.join('')}</div>
+    <p class="small muted" style="margin:8px 0 0">Retirez un favori avec son étoile. Pour chaque équipe suivie : ses 3 prochains matchs et ses 3 derniers résultats ; pour chaque championnat suivi : les matchs les plus proches. Stockés dans ce navigateur (localStorage).</p></div>
+  <h2>Prochains matchs</h2>${box(d.upcoming, 'Aucun match à venir connu pour vos favoris.')}
+  <h2>Derniers résultats</h2>${box(d.recent, 'Aucun résultat récent pour vos favoris.')}
+  <p class="small muted">Les prédictions des matchs à venir sont des estimations d'un modèle simple qui ne bat pas le marché en moyenne.</p>`;
+}
+
+// ---------- Graphiques SVG (sans librairie) ----------
+const svgEsc = s => esc(s);
+/** series : [{ name, color, pts: [[x, y, infobulle]] }] ; x numérique (temps ou rang). xLabels : [début, fin]. */
+function lineChart({ series, yMin, yMax, yTicks = 4, yFmt = v => String(Math.round(v)), xLabels = ['', ''], label, w = 640, h = 210 }) {
+  const P = { l: 36, r: 12, t: 10, b: 24 };
+  const all = series.flatMap(s => s.pts).filter(p => p[1] != null);
+  if (!all.length) return '<p class="muted small">Pas assez de données pour tracer ce graphique.</p>';
+  const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  let lo = yMin != null ? yMin : Math.min(...ys), hi = yMax != null ? yMax : Math.max(...ys);
+  if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+  if (yMin == null) { const pad = (hi - lo) * 0.1; lo -= pad; hi += pad; }
+  const X = v => P.l + (x1 === x0 ? 0.5 : (v - x0) / (x1 - x0)) * (w - P.l - P.r), Y = v => P.t + (1 - (v - lo) / (hi - lo)) * (h - P.t - P.b);
+  let g = '';
+  for (let i = 0; i <= yTicks; i++) {
+    const v = lo + (hi - lo) * i / yTicks, y = Y(v).toFixed(1);
+    g += `<line x1="${P.l}" x2="${w - P.r}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${P.l - 5}" y="${(+y + 4).toFixed(1)}" text-anchor="end" fill="var(--mut)" font-size="11">${svgEsc(yFmt(v))}</text>`;
+  }
+  const lines = series.map(s => {
+    const pts = s.pts.filter(p => p[1] != null);
+    const poly = `<polyline fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round" points="${pts.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ')}"/>`;
+    const dots = pts.length <= 30 ? pts.map(p => `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="3.4" fill="${s.color}"><title>${svgEsc(s.name + (p[2] ? ' : ' + p[2] : ''))}</title></circle>`).join('') : '';
+    return poly + dots;
+  }).join('');
+  const legend = series.map(s => `<span class="row" style="gap:4px"><svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke="${s.color}" stroke-width="3"/></svg>${esc(s.name)}</span>`).join('');
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${esc(label)}" style="background:var(--card2);border-radius:8px">${g}${lines}
+    <text x="${P.l}" y="${h - 6}" fill="var(--mut)" font-size="11">${svgEsc(xLabels[0])}</text><text x="${w - P.r}" y="${h - 6}" text-anchor="end" fill="var(--mut)" font-size="11">${svgEsc(xLabels[1])}</text></svg>
+    <div class="row small" style="gap:6px 16px;margin-top:6px">${legend}</div>`;
+}
+/** Buts pour (vert) et contre (rouge) match par match, du plus ancien au plus récent ; V/N/D sous chaque paire. */
+function goalBars(rows, name) {
+  if (!rows.length) return '<p class="muted small">Aucun match.</p>';
+  const w = 360, h = 190, P = { l: 24, r: 6, t: 10, b: 30 };
+  const max = Math.max(3, ...rows.map(r => Math.max(r.gf, r.ga)));
+  const slot = (w - P.l - P.r) / rows.length, bw = Math.max(2, Math.min(14, slot * 0.4));
+  const Y = v => P.t + (1 - v / max) * (h - P.t - P.b), y0 = Y(0);
+  let g = '';
+  for (let v = 0; v <= max; v++) g += `<line x1="${P.l}" x2="${w - P.r}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)"/><text x="${P.l - 4}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" fill="var(--mut)" font-size="10">${v}</text>`;
+  const bars = rows.map((r, i) => {
+    const cx = P.l + slot * i + slot / 2, tip = `${dFr(r.date)} ${r.home ? 'vs' : '@'} ${r.opp} : ${r.gf}-${r.ga}`;
+    return `<g><title>${svgEsc(tip)}</title>
+      <rect x="${(cx - bw - 1).toFixed(1)}" y="${Y(r.gf).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, y0 - Y(r.gf)).toFixed(1)}" fill="var(--pos)"/>
+      <rect x="${(cx + 1).toFixed(1)}" y="${Y(r.ga).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, y0 - Y(r.ga)).toFixed(1)}" fill="var(--neg)"/>
+      <text x="${cx.toFixed(1)}" y="${h - 16}" text-anchor="middle" fill="var(--txt)" font-size="10" font-weight="700">${r.res}</text></g>`;
+  }).join('');
+  const gf = rows.reduce((s, r) => s + r.gf, 0), ga = rows.reduce((s, r) => s + r.ga, 0);
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${esc(`${name} : ${gf} buts marqués et ${ga} encaissés sur ${rows.length} matchs`)}" style="background:var(--card2);border-radius:8px">${g}${bars}
+    <text x="${P.l}" y="${h - 3}" fill="var(--mut)" font-size="10">ancien</text><text x="${w - P.r}" y="${h - 3}" text-anchor="end" fill="var(--mut)" font-size="10">récent</text></svg>`;
+}
+
+// ---------- Comparateur de forme ----------
+function teamPicker(id, label, value) {
+  return `<div class="tpick"><label class="small muted" for="${id}">${label}</label><input id="${id}" value="${esc(value)}" placeholder="Rechercher une équipe" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="${id}-s"><div class="tsug card" id="${id}-s" role="listbox" hidden></div></div>`;
+}
+async function pageComparer(p) {
+  const a = p.get('a') || '', b = p.get('b') || '', n = [5, 10, 15, 20].includes(+p.get('n')) ? +p.get('n') : 10;
+  const go = o => { const x = { a, b, n, ...o }; location.hash = '#/comparer?' + new URLSearchParams(Object.entries(x).filter(([, v]) => v)); };
+  $app.innerHTML = `<h1>Comparer deux équipes</h1>
+  <div class="filters" style="align-items:flex-end">${teamPicker('pk-a', 'Équipe A', a)}${teamPicker('pk-b', 'Équipe B', b)}
+    <span class="tabs row" aria-label="Nombre de matchs">${[5, 10, 15, 20].map(k => `<button type="button" data-n="${k}" class="${k === n ? 'on' : ''}">${k} matchs</button>`).join('')}</span>
+    ${a && b ? `<button type="button" id="pk-sw" title="Inverser A et B">⇄</button>` : ''}</div>
+  <div id="cmp-body"><p class="muted">${a && b ? 'Chargement…' : 'Choisissez deux équipes (tapez au moins 2 lettres), par exemple pour préparer un match.'}</p></div>`;
+  $app.querySelectorAll('[data-n]').forEach(x => x.onclick = () => go({ n: x.dataset.n }));
+  const sw = document.getElementById('pk-sw'); if (sw) sw.onclick = () => go({ a: b, b: a });
+  for (const [id, key] of [['pk-a', 'a'], ['pk-b', 'b']]) {
+    const inp = document.getElementById(id), box = document.getElementById(id + '-s'); let timer = null, list = [];
+    const pick = name => go({ [key]: name });
+    const show = () => { box.hidden = !list.length; inp.setAttribute('aria-expanded', String(!!list.length)); box.innerHTML = list.map(t => `<button type="button" role="option" data-t="${esc(t.name)}">${esc(t.name)} <span class="small muted">${esc((COMPS.find(c => c.code === t.comp) || {}).name || 'Coupes d\'Europe')}</span></button>`).join(''); box.querySelectorAll('[data-t]').forEach(x => x.onclick = () => pick(x.dataset.t)); };
+    inp.oninput = () => {
+      clearTimeout(timer);
+      const q = inp.value.trim();
+      if (q.length < 2) { list = []; show(); return; }
+      timer = setTimeout(async () => { try { list = (await j('/api/teams?' + new URLSearchParams({ q }))).teams.slice(0, 8); } catch { list = []; } show(); }, 200);
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter' && list.length) { e.preventDefault(); pick(list[0].name); } if (e.key === 'Escape') { list = []; show(); } };
+  }
+  if (!a || !b) return;
+  const body = document.getElementById('cmp-body');
+  let d;
+  try { d = await j('/api/compare?' + new URLSearchParams({ a, b, n })); } catch (e) { body.innerHTML = `<div class="note">${esc(e.message)}</div>`; return; }
+  const A = d.a, B = d.b, ser = (s, i) => ({ name: s.name, color: B_COL[i], pts: s.rows.map((r, k) => [k, r.roll, `${dFr(r.date)} ${r.home ? 'vs' : '@'} ${r.opp} ${r.gf}-${r.ga} : ${r.roll} pts sur ${r.rollN} matchs`]) });
+  const avgRow = (label, fa, fb, fmt = f1) => `<tr><td class="n">${fmt(fa)}</td><td style="text-align:center" class="muted">${label}</td><td class="n">${fmt(fb)}</td></tr>`;
+  const sumPts = s => s.rows.reduce((t, r) => t + (r.res === 'V' ? 3 : r.res === 'N' ? 1 : 0), 0);
+  const formTable = s => `<div class="card scroll"><b>${tname(s.name)}</b><table><tbody>${s.rows.slice().reverse().map(r => `<tr><td class="small muted">${dFr(r.date)}</td><td>${resPill(r.res)}</td><td>${r.home ? 'vs' : '@'} ${teamLink(r.opp)}</td><td class="n">${r.gf} - ${r.ga}</td></tr>`).join('')}</tbody></table></div>`;
+  const eloOk = A.elo && B.elo;
+  const eloSeries = [A, B].map((s, i) => ({ name: s.name, color: B_COL[i], pts: (s.elo ? s.elo.series : []).map(([dt, r]) => [Date.parse(dt), r, `${dFr(dt)} : Elo ${r}`]) }));
+  const ex = eloSeries.flatMap(s => s.pts.map(x => x[0]));
+  body.innerHTML = `
+  <div class="grid g2">
+    ${[A, B].map((s, i) => `<div class="card" style="border-top:3px solid ${B_COL[i]}"><b>${tname(s.name, '')}</b> <span class="pill">${esc(s.compName || 'Coupes d\'Europe')}</span>
+      <div class="kpi">${sumPts(s)} pts<small>sur ses ${s.rows.length} derniers matchs (${s.rows.filter(r => r.res === 'V').length} V, ${s.rows.filter(r => r.res === 'N').length} N, ${s.rows.filter(r => r.res === 'D').length} D)${s.elo ? ` · Elo interne ${s.elo.now}` : ''}</small></div></div>`).join('')}
+  </div>
+  <h2>Forme : points sur les 5 derniers matchs (glissants)</h2>
+  <div class="card">${lineChart({ series: [ser(A, 0), ser(B, 1)], yMin: 0, yMax: 15, yTicks: 5, xLabels: ['plus ancien', 'plus récent'], label: `Points glissants sur 5 matchs, ${A.name} et ${B.name}, ${d.n} derniers matchs` })}
+    <p class="small muted" style="margin:6px 0 0">Chaque point = total de points (3 victoire, 1 nul) sur les 5 matchs jusqu'à cette date, tous championnats et coupes confondus. Maximum 15. Survolez un point pour le détail.</p></div>
+  <h2>Buts marqués et encaissés</h2>
+  <div class="grid g2">${[A, B].map((s, i) => `<div class="card" style="border-top:3px solid ${B_COL[i]}"><b>${esc(s.name)}</b>${goalBars(s.rows, s.name)}<p class="small muted" style="margin:6px 0 0"><span style="color:var(--pos)">■</span> marqués (barre de gauche) · <span style="color:var(--neg)">■</span> encaissés (droite) · lettre = résultat</p></div>`).join('')}</div>
+  <h2>Domicile / extérieur (10 derniers matchs de chaque type)</h2>
+  <div class="card scroll"><table><thead><tr><th class="n">${esc(A.name)}</th><th></th><th class="n">${esc(B.name)}</th></tr></thead><tbody>
+    ${avgRow(`Buts marqués à domicile (${A.home.n} / ${B.home.n} matchs)`, A.home.gf, B.home.gf)}${avgRow('Buts encaissés à domicile', A.home.ga, B.home.ga)}${avgRow('Points par match à domicile', A.home.pts, B.home.pts)}
+    ${avgRow(`Buts marqués à l'extérieur (${A.away.n} / ${B.away.n} matchs)`, A.away.gf, B.away.gf)}${avgRow('Buts encaissés à l\'extérieur', A.away.ga, B.away.ga)}${avgRow('Points par match à l\'extérieur', A.away.pts, B.away.pts)}
+  </tbody></table></div>
+  <div class="xp"><h2>Elo interne dans le temps</h2>
+  <div class="card">${eloOk ? lineChart({ series: eloSeries, yTicks: 4, xLabels: [dFr(new Date(Math.min(...ex)).toISOString().slice(0, 10)), dFr(new Date(Math.max(...ex)).toISOString().slice(0, 10))], label: `Elo interne de ${A.name} et ${B.name} dans le temps` }) : '<p class="muted small">Elo indisponible : au moins une des deux équipes n\'a pas de match de championnat dans les données.</p>'}
+    <p class="small muted" style="margin:6px 0 0">Elo maison calculé sur les matchs de championnat chargés (départ 1500, avantage domicile inclus, 80 derniers matchs). ${d.sameLeague ? '' : '<b>Les deux équipes ne sont pas dans le même championnat : les niveaux ne sont pas comparables, seule l\'évolution de chaque courbe a un sens.</b>'}</p></div></div>
+  <h2>Confrontations directes</h2>
+  <div class="card">${d.h2h.length ? `<p class="small muted">${d.h2hSummary.n} match(s) dans les données chargées : ${esc(A.name)} ${d.h2hSummary.a} V · ${d.h2hSummary.draw} N · ${esc(B.name)} ${d.h2hSummary.b} V</p><div class="scroll"><table><tbody>${d.h2h.map(x => `<tr><td class="small muted">${dFr(x.date)}</td><td>${esc(x.home)}</td><td class="n"><a href="#/match/${enc(x.id)}">${x.hg} - ${x.ag}</a></td><td>${esc(x.away)}</td><td class="small muted">${esc((COMPS.find(c => c.code === x.comp) || {}).name || x.comp)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Aucune confrontation dans les données chargées.</p>'}</div>
+  <h2>Derniers matchs</h2><div class="grid g2">${formTable(A)}${formTable(B)}</div>
+  <div class="note">La forme récente est un indicateur fragile : sur ${d.n} matchs, une série de bons ou de mauvais résultats vient souvent de la chance et ne se prolonge pas (retour vers la moyenne). Les cotes tiennent déjà compte de cette forme. Outil d'analyse, aucun gain garanti.</div>`;
+}
+
+// ---------- Historique public du modèle ----------
+async function pageHistorique(p) {
+  const comp = p.get('comp') || '', days = [7, 30, 90, 180, 365].includes(+p.get('days')) ? +p.get('days') : 30;
+  const go = o => { const x = { comp, days, ...o }; location.hash = '#/historique?' + new URLSearchParams(Object.entries(x).filter(([, v]) => v)); };
+  const d = await j('/api/history?' + new URLSearchParams({ comp, days, limit: 150 }));
+  const s = d.summary, ll = x => (x == null ? '–' : x.toFixed(3).replace('.', ','));
+  const opts = COMPS.filter(c => c.league).map(c => `<option value="${c.code}" ${c.code === comp ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const per = { 7: '7 jours', 30: '30 jours', 90: '3 mois', 180: '6 mois', 365: '1 an' };
+  let verdict = '';
+  if (s.nOdds >= 1 && s.market.logLoss != null) {
+    const diff = s.modelOnOdds.logLoss - s.market.logLoss;
+    verdict = s.nOdds < 100 ? `Échantillon trop petit (${s.nOdds} matchs avec cotes) pour conclure : l'écart ci-dessous peut venir du hasard.`
+      : diff > 0.01 ? 'Sur cette période, le modèle est moins précis que les cotes des bookmakers.' : diff < -0.01 ? 'Sur cette période, le modèle est un peu plus précis que les cotes : à confirmer sur de longues périodes, cela ne prouve pas un avantage durable.' : 'Sur cette période, le modèle est à peu près au niveau des cotes.';
+  }
+  $app.innerHTML = `<h1>Historique du modèle</h1>
+  <p class="muted">Ce que le modèle disait avant le match, et ce qui s'est passé. Matchs de championnat terminés, sans tri : réussites et échecs.</p>
+  <div class="filters"><select id="hc" aria-label="Championnat"><option value="">Tous les championnats</option>${opts}</select>
+    <span class="tabs row">${d.daysOptions.map(k => `<button type="button" data-d="${k}" class="${k === d.days ? 'on' : ''}">${per[k]}</button>`).join('')}</span>
+    <span class="muted small">${dFr(d.from)} au ${dFr(d.to)}</span></div>
+  ${s.n ? `<div class="grid g4">
+    <div class="card kpi">${s.favHit == null ? '–' : pc(s.favHit)}<small>Bon favori : le résultat le plus probable selon le modèle s'est produit (${s.favHits} sur ${s.n})</small></div>
+    <div class="card kpi">${s.homeRate == null ? '–' : pc(s.homeRate)}<small>Pour comparaison : part de victoires à domicile (toujours parier « 1 »)</small></div>
+    <div class="card kpi">${ll(s.model.logLoss)}<small>Log-loss du modèle (plus bas = mieux ; 1,099 = hasard 1/3 chacun)</small></div>
+    <div class="card kpi">${ll(s.market.logLoss)}<small>Log-loss des cotes (marge retirée), sur les ${s.nOdds} matchs avec cotes. Modèle sur les mêmes matchs : ${ll(s.modelOnOdds.logLoss)}</small></div>
+  </div>
+  ${verdict ? `<div class="note">${esc(verdict)}</div>` : ''}` : '<div class="note">Aucun match évalué sur cette sélection (période trop courte, championnat sans assez d\'historique ou données non à jour).</div>'}
+  ${s.skipped > 0 ? `<p class="small muted">${s.skipped} match(s) terminé(s) sans prédiction : moins de 60 matchs d'historique dans le championnat avant la rencontre.</p>` : ''}
+  <div class="card scroll"><table><thead><tr><th>Date</th><th>Match</th><th class="n">Score</th><th>Prédiction du modèle</th><th>Verdict</th></tr></thead><tbody>
+  ${d.rows.map(r => `<tr><td class="small muted">${dFr(r.date)}<div>${esc(r.compName)}</div></td>
+    <td><a href="#/match/${enc(r.id)}">${esc(r.home)} - ${esc(r.away)}</a></td><td class="n"><b>${r.hg} - ${r.ag}</b></td>
+    <td style="min-width:200px">${bar(r.p.p1, r.p.pX, r.p.p2)}<div class="small muted">Favori : ${r.pick === '1' ? esc(r.home) : r.pick === '2' ? esc(r.away) : 'nul'} (${pc(r.pickP)})</div></td>
+    <td><span class="pill ${r.ok ? 'v' : 'd'}">${r.ok ? 'Juste' : 'Faux'}</span><div class="small muted">résultat : ${r.result === '1' ? 'domicile' : r.result === '2' ? 'extérieur' : 'nul'}</div></td></tr>`).join('') || '<tr><td class="muted">Aucun match.</td></tr>'}
+  </tbody></table></div>
+  ${d.total > d.rows.length ? `<p class="small muted">${d.rows.length} matchs affichés sur ${d.total} (les plus récents). Le récapitulatif porte sur les ${d.total}.</p>` : ''}
+  <div class="note"><b>Comment lire cette page.</b> Chaque prédiction est recalculée match par match avec uniquement les résultats connus avant la date du match (méthode « walk-forward » de la page <a href="#/fiabilite">Fiabilité</a>) : ce n'est pas un pronostic publié à l'époque, mais il n'utilise aucune donnée du futur. Les réglages généraux du modèle ont été choisis en regardant des saisons passées, ce qui peut le flatter légèrement. Le « bon favori » compte tous les matchs, y compris ceux à 40 % de chance : un favori à 45 % se trompe souvent, c'est normal. Les cotes ne sont disponibles que pour une partie des matchs. Aucun gain garanti.</div>`;
+  document.getElementById('hc').onchange = e => go({ comp: e.target.value });
+  $app.querySelectorAll('[data-d]').forEach(b => b.onclick = () => go({ days: b.dataset.d }));
+}
+
+// ---------- Alertes value bets (page ouverte uniquement) ----------
+const ALERT_EVERY_MS = 10 * 60 * 1000;
+function alertCfg() {
+  const c = lsGet('df.alerts', {}) || {};
+  return { on: c.on === true, comps: Array.isArray(c.comps) ? c.comps.filter(x => typeof x === 'string').slice(0, 40) : [], min: Math.min(Math.max(Number(c.min) || 0.05, 0.03), 0.3) };
+}
+function hasNotif() { return typeof Notification !== 'undefined'; }
+const alertPermText = () => (!hasNotif() ? 'non pris en charge par ce navigateur : les alertes s\'afficheront dans la page'
+  : Notification.permission === 'granted' ? 'autorisées' : Notification.permission === 'denied' ? 'refusées : les alertes s\'afficheront dans la page (message en bas d\'écran)' : 'pas encore demandées (la demande se fait quand vous activez les alertes)');
+function alertsCardHtml() {
+  const c = alertCfg(), last = lsGet('df.alertLast', null);
+  const leagues = COMPS.filter(x => x.league);
+  return `<details class="card" id="alerts" ${c.on ? 'open' : ''}><summary><b>Alertes value bets</b> <span class="pill ${c.on ? 'v' : ''}">${c.on ? 'activées' : 'désactivées'}</span></summary>
+    <div class="note">Rappel d'honnêteté : en moyenne, les value bets ne battent pas la cote de clôture (voir <a href="#/fiabilite">Fiabilité du modèle</a>). Une alerte signale un écart entre le modèle et une cote, qui peut être une simple erreur du modèle. Ce n'est pas un conseil de pari et rien n'est garanti.</div>
+    <div class="row" style="margin:8px 0"><label class="small">Marge minimale <input id="al-min" type="number" min="3" max="30" step="1" value="${Math.round(c.min * 100)}" style="width:70px"> %</label>
+      <span class="small muted">(entre 3 et 30 %, au-delà les marges sont jugées peu crédibles)</span></div>
+    <div class="small muted" style="margin-bottom:4px">Championnats surveillés (aucun coché = tous) :</div>
+    <div class="row" style="gap:4px 14px;margin-bottom:8px">${leagues.map(x => `<label class="small"><input type="checkbox" data-alc="${esc(x.code)}" ${c.comps.includes(x.code) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}</div>
+    <div class="row"><button type="button" class="${c.on ? '' : 'primary'}" id="al-toggle">${c.on ? 'Désactiver les alertes' : 'Activer les alertes'}</button><button type="button" id="al-save">Enregistrer les réglages</button><button type="button" id="al-test" ${c.on ? '' : 'disabled'}>Vérifier maintenant</button></div>
+    <p class="small muted" style="margin:8px 0 0">Les alertes ne fonctionnent que tant que cette page reste ouverte : vérification toutes les 10 minutes des matchs du jour (cotes disponibles seulement pour les grands championnats). Chaque value bet n'est signalé qu'une fois. Notifications du navigateur : ${esc(alertPermText())}.${last ? ` Dernière vérification : ${new Date(last.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, ${last.match} value bet(s) correspondant à vos critères, ${last.fresh} nouveau(x).` : ''}</p></details>`;
+}
+function alertsMount() {
+  const h = $app.querySelector('h1'); if (!h || document.getElementById('alerts')) return;
+  h.insertAdjacentHTML('afterend', alertsCardHtml());
+  const read = () => { const comps = [...document.querySelectorAll('[data-alc]')].filter(x => x.checked).map(x => x.dataset.alc); const min = Math.min(30, Math.max(3, Number(document.getElementById('al-min').value) || 5)) / 100; return { comps, min }; };
+  const save = o => { const c = { ...alertCfg(), ...read(), ...o }; lsSet('df.alerts', c); return c; };
+  const rerender = () => { const el = document.getElementById('alerts'); if (el) el.remove(); alertsMount(); };
+  document.getElementById('al-save').onclick = () => { save({}); notify('Réglages des alertes enregistrés'); rerender(); alertsCheck(true); };
+  document.getElementById('al-test').onclick = () => alertsCheck(true);
+  document.getElementById('al-toggle').onclick = async () => {
+    const on = !alertCfg().on;
+    // La permission du navigateur n'est demandée qu'ici, à ce clic.
+    if (on && hasNotif() && Notification.permission === 'default') { try { await Promise.resolve(Notification.requestPermission()); } catch { /* repli : message dans la page */ } }
+    save({ on });
+    notify(on ? (hasNotif() && Notification.permission === 'granted' ? 'Alertes activées (notifications du navigateur)' : 'Alertes activées : messages dans la page (notifications du navigateur non autorisées)') : 'Alertes désactivées', 4500);
+    rerender();
+    if (on) alertsCheck(true);
+  };
+}
+const alertId = v => `${v.id}|${v.market}`;
+function alertShow(title, body, tag) {
+  if (hasNotif() && Notification.permission === 'granted') {
+    try { new Notification(title, { body, tag, icon: 'icon.svg' }); return true; } catch { /* certains navigateurs mobiles refusent : repli */ }
+  }
+  return false;
+}
+let alertBusy = false;
+async function alertsCheck(manual) {
+  const c = alertCfg();
+  if (!c.on || alertBusy) return;
+  alertBusy = true;
+  try {
+    const d = await j('/api/today?all=1');
+    const seen = lsGet('df.alertSeen', {}) || {}, now = Date.now();
+    for (const k of Object.keys(seen)) if (now - seen[k] > 3 * 86400000) delete seen[k];   // ménage : 3 jours
+    const match = d.value.filter(v => v.edge >= c.min - 1e-9 && (!c.comps.length || c.comps.includes(v.comp)));
+    const fresh = match.filter(v => !seen[alertId(v)]);
+    for (const v of fresh) seen[alertId(v)] = now;
+    lsSet('df.alertSeen', seen);
+    lsSet('df.alertLast', { at: now, match: match.length, fresh: fresh.length });
+    const label = v => `${v.home} - ${v.away} : ${v.label}`, body = v => `Marge +${pc(v.edge, 1)} · cote ${f1(v.odd)} · modèle ${pc(v.p)} (peut être une erreur du modèle)`;
+    if (fresh.length) {
+      const native = hasNotif() && Notification.permission === 'granted';
+      let shown = 0;
+      if (native) { for (const v of fresh.slice(0, 5)) if (alertShow('Value bet : ' + label(v), body(v), alertId(v))) shown++; }
+      if (native && fresh.length > 5) alertShow(`${fresh.length - 5} autre(s) value bet(s)`, 'Ouvrez Data Foot pour la liste. Rappel : en moyenne ils ne battent pas la cote de clôture.', 'df-more');
+      if (!native || !shown) notify(`${fresh.length} nouveau(x) value bet(s) : ${fresh.slice(0, 3).map(label).join(' ; ')}${fresh.length > 3 ? '…' : ''} (rappel : en moyenne ils ne battent pas la cote de clôture)`, 10000);
+    } else if (manual) notify(match.length ? `Aucun nouveau value bet (${match.length} déjà signalé(s))` : 'Aucun value bet correspondant à vos critères pour le moment');
+    const box = document.getElementById('alerts');
+    if (box && manual) { box.remove(); alertsMount(); }
+  } catch (e) { if (manual) notify('Alertes : ' + e.message); }
+  finally { alertBusy = false; }
+}
+function alertsStart() {
+  setInterval(alertsCheck, ALERT_EVERY_MS);
+  setTimeout(alertsCheck, 4000);
+}

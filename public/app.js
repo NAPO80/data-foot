@@ -141,7 +141,7 @@ document.addEventListener('click', e => {
     if (i >= 0) list.splice(i, 1); else list.push(b.dataset.key);
     lsSet('df.fav', f);
     document.querySelectorAll('[data-fav]').forEach(x => { if (x.dataset.fav === b.dataset.fav && x.dataset.key === b.dataset.key) { const on = i < 0; x.classList.toggle('on', on); x.textContent = on ? '★' : '☆'; } });
-    if (favOnly() && /^#\/(matchs|aujourdhui)?(\?|$)/.test(location.hash || '#/')) route();
+    if ((favOnly() && /^#\/(matchs|aujourdhui)?(\?|$)/.test(location.hash || '#/')) || /^#\/favoris/.test(location.hash)) route();
     return;
   }
   const t = e.target.closest && e.target.closest('#favonly');
@@ -160,7 +160,7 @@ function matchRow(m) {
   const edge = m.bestEdge != null && m.bestEdge >= 0.05 ? ` <span class="pill v xp" title="Écart modèle / cote, à prendre avec prudence">marge ${pc(m.bestEdge)}</span>` : '';
   return `<a class="mrow${m.live ? ' live' : ''}" href="#/match/${mid}">
     <div class="mtime">${m.time ? `<b>${esc(m.time)}</b>` : ''}<span>${dFr(m.date)}</span>${m.live ? '<span class="livebadge">EN DIRECT</span>' : ''}<span data-live="${esc(m.id)}"></span></div>
-    <div class="mteams"><div class="tl">${tname(m.home)}</div><div class="tl">${tname(m.away)}</div><div class="small muted">${esc(m.compName)}${roundLbl(m.round)}${m.hasOdds ? '<span class="xp"> · cotes</span>' : ''}${edge} ${fin ? '' : relBadge(m.rel)}${fxIcons(m.fx)}</div><div class="small" data-live-ev="${esc(m.id)}"></div></div>
+    <div class="mteams"><div class="tl">${tname(m.home)}${favStar('team', m.home)}</div><div class="tl">${tname(m.away)}${favStar('team', m.away)}</div><div class="small muted">${esc(m.compName)}${roundLbl(m.round)}${m.hasOdds ? '<span class="xp"> · cotes</span>' : ''}${edge} ${fin ? '' : relBadge(m.rel)}${fxIcons(m.fx)}</div><div class="small" data-live-ev="${esc(m.id)}"></div></div>
     <div class="mres">${res}</div></a>`;
 }
 
@@ -399,7 +399,7 @@ async function pageMatch(id) {
   const defTab = m.live ? 'stats' : 'prono';
   const eh = d.elo.home, ea = d.elo.away;
   const eloHtml = eh.internal != null || ea.internal != null ? `<p class="small muted xp">Elo interne : ${esc(m.home)} ${eh.internal ?? '–'} · ${esc(m.away)} ${ea.internal ?? '–'} (calculé sur l'historique, avantage domicile inclus ; comparable dans la même ligue seulement). Affiché à titre indicatif : il n'améliore pas les prévisions du modèle.</p>` : '';
-  $app.innerHTML = `<h1 class="mhead"><span class="mt">${logo(m.home, 'xl')}<a href="#/equipe/${enc(m.home)}">${esc(m.home)}</a></span> <span class="mvs">vs</span> <span class="mt">${logo(m.away, 'xl')}<a href="#/equipe/${enc(m.away)}">${esc(m.away)}</a></span></h1>
+  $app.innerHTML = `<h1 class="mhead"><span class="mt">${logo(m.home, 'xl')}<a href="#/equipe/${enc(m.home)}">${esc(m.home)}</a>${favStar('team', m.home)}</span> <span class="mvs">vs</span> <span class="mt">${logo(m.away, 'xl')}<a href="#/equipe/${enc(m.away)}">${esc(m.away)}</a>${favStar('team', m.away)}</span></h1>
   <p class="muted" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${compLogo(m.comp, m.compName)} ${esc(m.compName)}${roundLbl(d.round)} · ${dFr(m.date)} ${esc(m.time || '')} ${m.status === 'FINISHED' ? '' : relBadge(d.rel)} ${m.status === 'FINISHED' ? `· <b class="score">Résultat : ${m.hg} - ${m.ag}</b>` : `<span data-live="${esc(m.id)}" data-big="1"></span>`}</p>
   ${m.status === 'FINISHED' ? '' : `<div data-live-ev="${esc(m.id)}" data-big="1" data-home="${esc(m.home)}" data-away="${esc(m.away)}"></div>`}
   <div class="tabs row mtabs" role="tablist">${MT_TABS.map(([k, l]) => `<button type="button" data-mt="${k}" class="${k === defTab ? 'on' : ''}${k === 'minutes' ? ' xp' : ''}">${l}</button>`).join('')}</div>
@@ -436,6 +436,7 @@ async function pageMatch(id) {
     $app.querySelectorAll('[data-mw]').forEach(b => b.onclick = () => { lsSet('df.minWin', b.dataset.mw); minRedraw(); });
   };
   wireMin();
+  $app.querySelector('.mtabs').insertAdjacentHTML('beforebegin', `<p class="row" style="margin:6px 0"><a href="#/comparer?a=${enc(m.home)}&b=${enc(m.away)}">Comparer la forme des deux équipes (graphiques)</a><span class="muted small">· ${favStar('comp', m.comp)} suivre ${esc(m.compName)}</span></p>`);
   openTab(defTab);
   if (d.odds) loadOddsProfile(m, { tol: '0.07', scope: 'comp' });
   $app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
@@ -954,7 +955,7 @@ function dayCard(m, showComp) {
   const x = m.pred ? `${m.hasOdds ? '<span>cotes disponibles</span>' : ''}<span>+2,5 buts : ${pc(m.pred.over25)}</span><span>Les deux marquent : ${pc(m.pred.btts)}</span>${m.bestEdge != null && m.bestEdge >= 0.05 ? `<span class="pill v" title="Écart modèle / cote, à prendre avec prudence">marge ${pc(m.bestEdge)}</span>` : ''}` : '';
   return `<a class="mc${m.live ? ' live' : ''}" href="#/match/${enc(m.id)}">
     <div class="mc-top">${when}<span data-live="${esc(m.id)}"></span>${comp}<span class="sp">${fin || (m.rel && m.rel.ok) ? '' : relBadge(m.rel)}</span></div>
-    <div class="mc-teams"><div class="tl">${tname(m.home)}${sc(m.hg)}</div><div class="tl">${tname(m.away)}${sc(m.ag)}</div></div>
+    <div class="mc-teams"><div class="tl">${tname(m.home)}${favStar('team', m.home)}${sc(m.hg)}</div><div class="tl">${tname(m.away)}${favStar('team', m.away)}${sc(m.ag)}</div></div>
     ${m.pred && !fin ? `${bar(m.pred.p1, m.pred.pX, m.pred.p2)}<div class="mc-foot"><span class="verdict">${esc(fav.short)}</span>${starsHtml(m.conf)}</div><div class="mc-x xp">${x}${fxIcons(m.fx)}</div>` : (fin ? '' : '<div class="mc-foot muted">Pas assez de données pour une prédiction</div>')}
     <div class="small" data-live-ev="${esc(m.id)}"></div></a>`;
 }
@@ -980,7 +981,7 @@ async function pageAujourdhui() {
   const cards = (live.length ? group(`<div class="ch"><span class="livebadge">EN DIRECT</span><span class="cnt">${live.length} match(s)</span></div>`, live, true) : '')
     + gl.map(([code, g]) => group(`<div class="ch">${favStar('comp', code)} ${compLogo(code, g.name)} <span>${esc(g.name)}</span><span class="cnt">${g.ms.length} match(s)</span></div>`, g.ms, false)).join('');
   $app.innerHTML = `<div class="dayhead"><h1>Aujourd'hui</h1><span class="muted small">${dFr(d.today)} · ${d.total} match(s) à jouer${only ? ' (filtre favoris actif)' : ''}</span></div>
-  ${limitBanner(bets)}<div class="filters">${favToggleBtn()}</div>
+  ${limitBanner(bets)}<div class="filters">${favToggleBtn()}<a class="favlink" href="#/favoris">★ Mes favoris${hasFavs() ? ' (' + (favs().comp.length + favs().team.length) + ')' : ''} : prochains matchs et résultats</a></div>
   <p class="small muted">Probabilités estimées par un modèle simple, qui ne bat pas le marché en moyenne. À lire avec prudence : <a href="#/guide">comment lire une analyse</a>.</p>
   ${cards || empty(only ? 'Aucun match aujourd\'hui pour vos favoris (désactivez le filtre ou ajoutez des ★).' : 'Aucun match aujourd\'hui.')}
   <div class="xp"><h2>Meilleurs value bets du jour ${help('value')}</h2><p class="muted small">Triés par étoiles puis par marge ; marges au-delà de 30 % écartées (grosses cotes peu crédibles).</p><div class="card" style="padding:0">${value.map(valueRow).join('') || empty('Aucun value bet crédible aujourd\'hui (marge entre 3 et 30 % ; cotes disponibles seulement pour les grands championnats sur la semaine à venir)')}</div>
@@ -1093,10 +1094,10 @@ function pageGuide() {
 }
 
 const SUBTABS = {
-  competitions: [['classements', 'Classements'], ['buteurs', 'Buteurs'], ['series', 'Séries'], ['minutes', 'Minutes de buts'], ['equipes', 'Équipes']],
+  competitions: [['classements', 'Classements'], ['buteurs', 'Buteurs'], ['series', 'Séries'], ['minutes', 'Minutes de buts'], ['equipes', 'Équipes'], ['comparer', 'Comparer'], ['historique', 'Historique du modèle']],
   outils: [['value', 'Value bets'], ['evenements', 'Évènements'], ['algorithmes', 'Algorithmes'], ['fiabilite', 'Fiabilité'], ['combine', 'Combiné']],
 };
-const PARENT = { classements: 'competitions', buteurs: 'competitions', series: 'competitions', minutes: 'competitions', equipes: 'competitions', equipe: 'competitions', competitions: 'competitions',
+const PARENT = { classements: 'competitions', buteurs: 'competitions', series: 'competitions', minutes: 'competitions', equipes: 'competitions', equipe: 'competitions', competitions: 'competitions', comparer: 'competitions', historique: 'competitions', favoris: 'aujourdhui',
   value: 'outils', fiabilite: 'outils', combine: 'outils', evenements: 'outils', algorithmes: 'outils', outils: 'outils', match: 'matchs', matchs: 'matchs', paris: 'paris', aujourdhui: 'aujourdhui', guide: 'guide', donnees: 'donnees' };
 const EXPERT_TABS = ['series', 'minutes', 'value', 'evenements', 'algorithmes', 'fiabilite', 'combine'];
 const subBar = (parent, cur) => `<div class="subtabs">${SUBTABS[parent].map(([k, l]) => `<a href="#/${k}" class="${k === cur ? 'on' : ''}${EXPERT_TABS.includes(k) ? ' xp' : ''}">${l}</a>`).join('')}</div>`;
@@ -1131,7 +1132,11 @@ async function route() {
     else if (seg[0] === 'donnees') await pageDonnees();
     else if (seg[0] === 'guide') pageGuide();
     else if (seg[0] === 'matchs') await pageMatchs(p);
+    else if (seg[0] === 'favoris') await pageFavoris();
+    else if (seg[0] === 'comparer') await pageComparer(p);
+    else if (seg[0] === 'historique') await pageHistorique(p);
     else await pageAujourdhui();
+    if (seg[0] === 'paris') alertsMount();
     const sp = PARENT[seg[0]];
     if (SUBTABS[sp] && seg[0] !== 'equipe') $app.insertAdjacentHTML('afterbegin', subBar(sp, seg[0]));
   } catch (e) { $app.innerHTML = `<div class="note">Erreur : ${esc(e.message)}</div>`; }
@@ -1217,5 +1222,6 @@ async function startLive() {
 window.addEventListener('hashchange', route);
 applyMode();
 route();
+alertsStart();
 // Installable (PWA) : service worker minimal, fichiers statiques uniquement (voir sw.js).
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* non bloquant (ex. navigateur sans service worker) */ });

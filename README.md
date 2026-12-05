@@ -61,7 +61,7 @@ Poisson avec forces d'attaque et de défense domicile/extérieur relatives à la
 
 | Source | Usage | Remarque |
 |---|---|---|
-| football-data.co.uk (CSV) | Résultats, tirs, corners, cartons, cotes de 10 championnats (E0, E1, SP1, SP2, I1, I2, D1, D2, F1, F2), saison en cours et précédente, plus `fixtures.csv` (matchs à venir avec cotes) | Sans compte |
+| football-data.co.uk (CSV) | Résultats, tirs, corners, cartons, cotes de 15 championnats (E0, E1, SP1, SP2, I1, I2, D1, D2, F1, F2, P1, N1, B1, T1, SC0), saison en cours et précédente, plus `fixtures.csv` (matchs à venir avec cotes) | Sans compte |
 | ClubElo `api.clubelo.com` | Elo des clubs européens | Sans compte. Si indisponible : Elo interne approximatif par ligue |
 | openfootball (GitHub, `europe-champions-league`) | Résultats de la Ligue des champions | Sans compte |
 | ESPN (API publique non officielle, `site.api.espn.com`) | Europa League, Conference League et Ligue des champions : résultats et calendrier, saison en cours (du 1er juillet à aujourd'hui + 14 jours, jours mardi à jeudi, un appel par jour et par compétition) | Sans clé ni compte. Cache par jour : un jour passé entièrement terminé n'est plus retéléchargé |
@@ -96,3 +96,11 @@ Les noms d'équipes sont rapprochés entre sources par une table d'alias (`lib/a
 - Page Outils > Fiabilité (`#/fiabilite`, `/api/calibration`, cache `data/calibration.json` recalculé au rebuild).
 - Outils > Combiné (`#/combine`, `POST /api/combo`) ; mise conseillée = Kelly 1/4 plafonné à 2 % de la bankroll active.
 - Fiche match, onglet Prono : bloc « Corners & cartons » (≥ 6 matchs avec stats par équipe) et Elo interne.
+
+## Lot B : favoris, comparateur, historique, alertes, nouveaux championnats
+
+- **Favoris** (`#/favoris`) : étoiles sur les équipes (fiche équipe, page match, cartes de match) et les championnats ; fil des prochains matchs et derniers résultats via `/api/favorites`. Les favoris restent dans le navigateur (`localStorage`).
+- **Comparateur** (`#/comparer?a=...&b=...`) : forme sur N matchs (points glissants sur 5, buts pour/contre), moyennes domicile/extérieur, Elo interne dans le temps et confrontations directes, en SVG sans librairie (`/api/compare`).
+- **Historique du modèle** (`#/historique`) : prédiction 1-N-2 recalculée en walk-forward (aucune donnée postérieure au match, `lib/evaluation.js`), résultat, juste/faux, taux de bon favori et log-loss modèle contre cotes sur la même sélection (`/api/history`). Ce ne sont pas des pronostics publiés à l'époque.
+- **Alertes value bets** (Mes paris) : tant que l'appli est ouverte, `/api/today?all=1` est interrogé toutes les 10 minutes ; notification du navigateur (permission demandée au clic) ou message dans la page, une seule fois par value bet (`df.alertSeen`). En moyenne, les value bets ne battent pas la cote de clôture.
+- **Championnats ajoutés** : Portugal P1 (`por.1`), Pays-Bas N1 (`ned.1`), Belgique B1 (`bel.1`), Turquie T1 (`tur.1`), Écosse SC0 (`sco.1`). Pas de calcul d'enjeu pour B1, T1 et SC0 (play-offs avec points partagés, effectifs variables). Après `npm run update`, les noms ESPN non reconnus sont listés dans la page Données : ajoutez-les dans `lib/aliases.js`.

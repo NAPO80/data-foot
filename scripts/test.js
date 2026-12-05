@@ -249,7 +249,7 @@ if (Store.S.matches.length) {
     const r = handle('GET', '/api/today'); assert.strictEqual(r.status, 200);
     const d = r.json; assert.ok(Array.isArray(d.live) && Array.isArray(d.value) && Array.isArray(d.safe) && d.today);
     assert.ok(d.value.length <= 8 && d.safe.length <= 8);
-    for (let i = 1; i < d.value.length; i++) assert.ok(d.value[i - 1].edge >= d.value[i].edge);
+    for (let i = 1; i < d.value.length; i++) assert.ok(d.value[i - 1].conf.stars > d.value[i].conf.stars || (d.value[i - 1].conf.stars === d.value[i].conf.stars && d.value[i - 1].edge >= d.value[i].edge));   // étoiles puis marge
     for (let i = 1; i < d.safe.length; i++) assert.ok(d.safe[i - 1].p >= d.safe[i].p);
     assert.ok(d.safe.every(x => x.rel.ok && x.date === d.today && x.p > 0 && x.p <= 1));
     assert.ok(d.value.every(x => x.edge >= 0.03 && x.date === d.today));
@@ -559,6 +559,91 @@ t('Contexte réel : /api/match expose repos et enjeu, les lignes de match les si
   const list = handle('GET', '/api/matches', { when: 'upcoming', limit: '50' }).json.matches; assert.ok(list.every(x => x.fx === null || x.fx.fatigue || x.fx.enjeu));
   assert.strictEqual(handle('GET', '/api/matchfind', { q: up.home.slice(0, 4), date: up.date }).status, 200);
   const chk = handle('POST', '/api/bets/check', {}, { stake: 5, date: up.date }).json; assert.ok(Array.isArray(chk.warnings));
+});
+
+// ---------- Lot B : championnats, favoris, comparateur, historique ----------
+t('Championnats ajoutés : configuration et alias (P1, N1, B1, T1, SC0)', () => {
+  const { COMPS, isLeague } = require('../lib/comps'), { teamKey } = require('../lib/aliases');
+  for (const [c, slug] of [['P1', 'por.1'], ['N1', 'ned.1'], ['B1', 'bel.1'], ['T1', 'tur.1'], ['SC0', 'sco.1']]) { assert.ok(isLeague(c), c); assert.strictEqual(COMPS[c].espnLeague, slug); }
+  for (const [a, b] of [['Sp Lisbon', 'Sporting CP'], ['Union St.-Gilloise', 'St. Gilloise'], ['Heart of Midlothian', 'Hearts'], ['RKC Waalwijk', 'Waalwijk'], ['İstanbul Başakşehir', 'Buyuksehyr'], ['Vitória SC', 'Guimaraes']]) assert.strictEqual(teamKey(a), teamKey(b), a);
+});
+t('Elo : courbe dans le temps (track) cohérente avec les notes finales', () => {
+  const Elo = require('../lib/elo');
+  const ms = [['2026-01-01', 'A', 'B', 2, 0], ['2026-01-08', 'B', 'C', 1, 1], ['2026-01-15', 'C', 'A', 0, 3]].map(([date, home, away, hg, ag], i) => ({ id: 'e' + i, comp: 'E0', date, home, away, hg, ag, status: 'FINISHED' }));
+  const r = Elo.run(ms, { track: true });
+  assert.strictEqual(r.hist.A.length, 2); assert.strictEqual(r.hist.B.length, 2);
+  near(r.hist.A[1][1], r.ratings.A); assert.ok(r.hist.A[0][1] > 1500);
+  assert.strictEqual(Elo.run(ms).hist && Object.keys(Elo.run(ms).hist).length, 0);
+});
+t('Historique : walk-forward sans donnée du futur (changer le résultat d\'un match ne change pas sa prédiction)', () => {
+  const E = require('../lib/evaluation');
+  const teams = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const mk = (flip) => {
+    const out = []; let k = 0;
+    for (let r = 0; r < 14; r++) for (let i = 0; i < 3; i++) {
+      const rot = [teams[0], ...teams.slice(1).map((_, j, arr) => arr[(j + r) % 5])];   // tournoi à la ronde : chaque équipe joue à chaque journée
+      const h = (r + i) % 2 ? rot[i] : rot[5 - i], a = (r + i) % 2 ? rot[5 - i] : rot[i];
+      const day = String(1 + k).padStart(3, '0'); k++;
+      const date = new Date(Date.UTC(2026, 0, 1) + k * 86400000 * 2).toISOString().slice(0, 10);
+      let hg = (k * 7) % 4, ag = (k * 5 + 1) % 3;
+      if (flip && k === 30) { hg = 9; ag = 0; }                    // résultat altéré : le match n° 30
+      out.push({ id: 'w' + day, comp: 'E0', season: '2526', date, home: h, away: a, hg, ag, status: 'FINISHED', odds: { h: 2, d: 3.2, a: 3.6 } });
+    }
+    return out;
+  };
+  const base = mk(false), alt = mk(true);
+  const a = E.walkForward(base, { seasons: ['2526'], minPrior: 20 }), b = E.walkForward(alt, { seasons: ['2526'], minPrior: 20 });
+  assert.ok(a.length > 5);
+  const ia = a.findIndex(r => r.id === 'w030'), ib = b.findIndex(r => r.id === 'w030');
+  assert.ok(ia >= 0 && ib >= 0);
+  for (let i = 0; i < ia; i++) assert.deepStrictEqual(a[i].p.default, b[i].p.default);   // avant le match altéré : identique
+  assert.deepStrictEqual(a[ia].p.default, b[ib].p.default);                                // le match lui-même : identique (prédit avant le coup d'envoi)
+  assert.notDeepStrictEqual(a[ia + 3].p.default, b[ib + 3].p.default);                     // après : le modèle apprend du résultat
+  const f = E.walkForward(base, { seasons: ['2526'], minPrior: 20, from: base[40].date });
+  assert.ok(f.length < a.length && f.every(r => r.date >= base[40].date));
+  const same = a.find(r => r.id === f[0].id); assert.deepStrictEqual(same.p.default, f[0].p.default);   // `from` ne change pas la prédiction
+});
+t('API /api/history : récapitulatif cohérent, filtres validés', () => {
+  assert.strictEqual(handle('GET', '/api/history', { comp: 'ZZZ' }).status, 400);
+  assert.strictEqual(handle('GET', '/api/history', { comp: 'CL' }).status, 400);
+  const r = handle('GET', '/api/history', { days: '90' }); assert.strictEqual(r.status, 200);
+  const d = r.json, s = d.summary;
+  assert.strictEqual(d.days, 90); assert.ok(d.to >= d.from); assert.strictEqual(handle('GET', '/api/history', { days: '5' }).json.days, 30);
+  assert.ok(s.favHits <= s.n && s.n <= s.finished && s.nOdds <= s.n);
+  if (s.n) { near(s.favHit, s.favHits / s.n); assert.ok(d.rows.length <= s.n); }
+  if (s.nOdds) assert.ok(s.market.logLoss > 0 && s.modelOnOdds.logLoss > 0);
+  for (const x of d.rows) {
+    assert.ok(x.date >= d.from && x.date <= d.to && x.hg != null);
+    near(x.p.p1 + x.p.pX + x.p.p2, 1); assert.strictEqual(x.ok, x.pick === x.result);
+    assert.strictEqual(x.result, x.hg > x.ag ? '1' : x.hg === x.ag ? 'N' : '2');
+  }
+});
+t('API /api/compare : validation et forme sur N matchs', () => {
+  assert.strictEqual(handle('GET', '/api/compare', { a: 'X', b: 'X' }).status, 400);
+  assert.strictEqual(handle('GET', '/api/compare', { a: 'Équipe inconnue 1', b: 'Équipe inconnue 2' }).status, 404);
+  const m = Store.S.matches.find(x => x.status === 'FINISHED' && x.comp === 'E0'); if (!m) return;
+  const r = handle('GET', '/api/compare', { a: m.home, b: m.away, n: '6' }); assert.strictEqual(r.status, 200);
+  for (const side of [r.json.a, r.json.b]) {
+    assert.ok(side.rows.length <= 6 && side.rows.length > 0);
+    for (const x of side.rows) { assert.ok(x.roll >= 0 && x.roll <= 3 * x.rollN && x.rollN <= r.json.window); }
+    if (side.elo) assert.ok(side.elo.series.length > 0);
+  }
+  assert.ok(r.json.h2h.length >= 1 && r.json.h2hSummary.a + r.json.h2hSummary.draw + r.json.h2hSummary.b === r.json.h2hSummary.n);
+  assert.strictEqual(handle('GET', '/api/compare', { a: m.home, b: m.away, n: '999' }).json.n, 30);
+});
+t('API /api/favorites : filtre par équipe et championnat, entrées invalides ignorées', () => {
+  assert.deepStrictEqual(handle('GET', '/api/favorites', {}).json.upcoming, []);
+  const m = Store.S.matches.find(x => x.status === 'FINISHED' && x.comp === 'F1'); if (!m) return;
+  const r = handle('GET', '/api/favorites', { teams: m.home, comps: 'F1,BIDON' }).json;
+  assert.deepStrictEqual(r.comps, ['F1']);
+  assert.ok(r.recent.length > 0 && r.recent.every(x => x.status === 'FINISHED' && (x.comp === 'F1' || x.home === m.home || x.away === m.home)));
+  assert.ok(r.upcoming.every(x => x.status !== 'FINISHED'));
+  const only = handle('GET', '/api/favorites', { teams: m.home }).json; assert.ok(only.recent.length <= 3 && only.recent.every(x => x.home === m.home || x.away === m.home));
+});
+t('API /api/today?all=1 : liste complète des value bets pour les alertes', () => {
+  const a = handle('GET', '/api/today', {}).json, b = handle('GET', '/api/today', { all: '1' }).json;
+  assert.ok(a.value.length <= 8 && b.value.length >= a.value.length);
+  for (const v of b.value) assert.ok(v.id && v.market && v.edge >= 0.03 && v.edge <= 0.30);
 });
 
 console.log(`\n${n} tests OK`);
