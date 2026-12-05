@@ -15,8 +15,8 @@ const LOCAL = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 Store.load();
 
-function send(res, status, body, type = 'application/json; charset=utf-8') {
-  res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+function send(res, status, body, type = 'application/json; charset=utf-8', cache = 'no-store') {
+  res.writeHead(status, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': cache });
   res.end(body);
 }
 
@@ -30,7 +30,7 @@ const server = http.createServer((req, res) => {
     if (req.method === 'GET') {
       // handle() peut renvoyer une promesse (ex. /api/live).
       return Promise.resolve(handle('GET', url.pathname, q))
-        .then(r => send(res, r.status, JSON.stringify(r.json)), e => send(res, 500, JSON.stringify({ error: e.message })));
+        .then(r => send(res, r.status, JSON.stringify(r.json), undefined, url.pathname === '/api/logos' ? 'private, max-age=600' : 'no-store'), e => send(res, 500, JSON.stringify({ error: e.message })));
     }
     if (req.method === 'POST') {
       const origin = req.headers.origin;

@@ -323,4 +323,43 @@ t('API : calibration, combiné, mise conseillée, Elo du classement', () => {
   const v = handle('GET', '/api/value', { min: '0.03' }).json; assert.ok(v.bankroll && v.rows.every(x => x.stake == null || x.edge > 0));
   const st = handle('GET', '/api/standings', { comp: 'E0' }).json; assert.ok(st.table.every(x => x.elo == null || x.elo > 1000));
 });
+t('Logos : ingestion ESPN, clé d\'alias, repli prudent, persistance (répertoire temporaire)', () => {
+  const dir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'df-'));
+  const code = `
+    const assert = require('assert'); const L = require('./lib/logos');
+    const team = (n, id, logo) => ({ team: { id, displayName: n, ...(logo ? { logo } : {}) } });
+    const sb = { leagues: [{ logos: [{ href: 'http://a.espncdn.com/i/leaguelogos/soccer/500/23.png', rel: ['default'] }, { href: 'https://a.espncdn.com/i/leaguelogos/soccer/500-dark/23.png', rel: ['dark'] }] }],
+      events: [{ competitions: [{ competitors: [team('Manchester City', '382', 'https://a.espncdn.com/i/teamlogos/soccer/500/382.png'), team('Bolton Wanderers', '358')] }] }] };
+    assert.strictEqual(L.ingest(sb, 'E0'), true);
+    assert.strictEqual(L.ingest(sb, 'E0'), false); // idempotent
+    L.ingest({ events: [{ competitions: [{ competitors: [team('Evil', '1', 'https://evil.example/x.png')] }] }] });
+    const r = L.forNames(['Man City', 'Bolton', 'Evil', 'Inconnu FC']);
+    assert.strictEqual(r['Man City'], 'https://a.espncdn.com/i/teamlogos/soccer/500/382.png'); // alias
+    assert.strictEqual(r['Bolton'], 'https://a.espncdn.com/i/teamlogos/soccer/500/358.png');    // repli par id + sous-ensemble de mots
+    assert.ok(r['Evil'] === undefined || r['Evil'].startsWith('https://a.espncdn.com/')); // hôte non ESPN refusé
+    assert.strictEqual(r['Inconnu FC'], undefined);
+    assert.ok(L.load().comps.E0.includes('500-dark/23.png')); // variante sombre, en https
+    const disk = JSON.parse(require('fs').readFileSync(require('path').join(process.env.DATA_FOOT_DIR, 'logos.json'), 'utf8'));
+    assert.ok(disk.teams && disk.comps.E0);`;
+  require('child_process').execFileSync(process.execPath, ['-e', code], { cwd: require('path').join(__dirname, '..'), env: { ...process.env, DATA_FOOT_DIR: dir } });
+  require('fs').rmSync(dir, { recursive: true, force: true });
+});
+t('Logos : /api/logos expose équipes et compétitions', () => {
+  const r = handle('GET', '/api/logos').json;
+  assert.ok(r.teams && r.comps && r.coverage.total >= r.coverage.teams);
+  assert.ok(Object.values(r.teams).every(u => /^https:\/\/a\.espncdn\.com\//.test(u)));
+});
+t('Confiance : étoiles 1 à 5, écart énorme pénalisé, sans cote max 3', () => {
+  const Conf = require('../lib/confidence');
+  const rel = n => ({ nHome: n, nAway: n + 5, n });
+  assert.strictEqual(Conf.stars({ rel: rel(25), p: 0.55, odd: 2.0 }).stars, 5);   // marge 10 %, écart 4,5 pts, 25 matchs
+  assert.strictEqual(Conf.stars({ rel: rel(12), p: 0.55, odd: 2.0 }).stars, 4);   // fiable mais pas « large »
+  assert.strictEqual(Conf.stars({ rel: rel(25), p: 0.60, odd: 3.0 }).stars, 2);   // marge 80 %, écart 27 pts : suspect
+  assert.strictEqual(Conf.stars({ rel: rel(3), p: 0.5, odd: 2.0 }).stars, 2);     // peu de données, accord parfait
+  assert.strictEqual(Conf.stars({ rel: rel(3), p: 0.9, odd: 3.0 }).stars, 1);     // minimum 1
+  assert.strictEqual(Conf.stars({ rel: rel(30) }).stars, 3);                       // sans cote
+  const s = Conf.stars({ rel: rel(30), p: 0.5, odd: 2.2 }); assert.ok(s.parts.length === 4 && s.stars >= 1 && s.stars <= 5);
+  const v = handle('GET', '/api/value', { min: '0.03' }).json; assert.ok(v.rows.every(x => x.conf && x.conf.stars >= 1 && x.conf.stars <= 5));
+  const td = handle('GET', '/api/today').json; assert.ok(td.safe.every(x => x.conf.stars <= 3));
+});
 console.log(`\n${n} tests OK`);
