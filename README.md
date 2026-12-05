@@ -104,3 +104,23 @@ Les noms d'équipes sont rapprochés entre sources par une table d'alias (`lib/a
 - **Historique du modèle** (`#/historique`) : prédiction 1-N-2 recalculée en walk-forward (aucune donnée postérieure au match, `lib/evaluation.js`), résultat, juste/faux, taux de bon favori et log-loss modèle contre cotes sur la même sélection (`/api/history`). Ce ne sont pas des pronostics publiés à l'époque.
 - **Alertes value bets** (Mes paris) : tant que l'appli est ouverte, `/api/today?all=1` est interrogé toutes les 10 minutes ; notification du navigateur (permission demandée au clic) ou message dans la page, une seule fois par value bet (`df.alertSeen`). En moyenne, les value bets ne battent pas la cote de clôture.
 - **Championnats ajoutés** : Portugal P1 (`por.1`), Pays-Bas N1 (`ned.1`), Belgique B1 (`bel.1`), Turquie T1 (`tur.1`), Écosse SC0 (`sco.1`). Pas de calcul d'enjeu pour B1, T1 et SC0 (play-offs avec points partagés, effectifs variables). Après `npm run update`, les noms ESPN non reconnus sont listés dans la page Données : ajoutez-les dans `lib/aliases.js`.
+
+## Partager avec un ami (Tailscale)
+
+Chaque personne a son espace : ses propres paris, bankrolls, limites et alertes. Les pages de consultation (matchs, analyses, top, compos, historique, fiabilité) sont partagées en lecture seule ; un invité ne peut ni mettre à jour les données ni gérer les algorithmes ou les espaces.
+
+```
+tailscale serve --bg 5394            # port invités : toute requête y est invitée (jamais propriétaire)
+tailscale serve --https=443 off      # arrête le partage
+```
+
+1. Ouvrez http://localhost:5393/#/donnees, section « Espaces invités », saisissez un nom et cliquez sur « Créer un espace ».
+2. Le code d'accès s'affiche une seule fois : copiez-le et envoyez-le par message privé (il donne accès à cet espace seulement). « Nouveau code » en génère un autre et déconnecte l'invité ; « Supprimer » déplace son fichier de paris dans `data/trash/`.
+3. L'ami ouvre l'adresse `https://<machine>.<tailnet>.ts.net`, puis « Mes paris » (ou « Se connecter ») et saisit le nom de l'espace et le code. La session dure 90 jours.
+
+Fonctionnement et sécurité :
+- Le serveur écoute toujours uniquement sur 127.0.0.1. Tailscale relaie vers lui en ajoutant des en-têtes (`X-Forwarded-*`, `Tailscale-*`). Une requête qui en porte un est « distante » ; seule une connexion locale directe, sans aucun de ces en-têtes, est le propriétaire (aucune connexion). Un en-tête `Tailscale-User-Login` forgé ne donne jamais les droits du propriétaire.
+- Point voulu : toute personne qui a accès au Mac lui-même, en localhost, est propriétaire.
+- Codes hachés avec scrypt (sel par espace) dans `data/spaces.json` ; sessions dans `data/sessions.json` (jeton aléatoire stocké haché, cookie HttpOnly, SameSite=Strict, Secure en HTTPS). 5 essais ratés par 15 min et par nom d'espace, plafond global de 40.
+- Paris du propriétaire : `data/bets.json` (inchangé). Paris d'un invité : `data/bets_<id>.json`. Tout `data/` est ignoré par git.
+- Tester le mode invité en local : `curl -H 'X-Forwarded-For: 1.2.3.4' localhost:5393/api/me`.

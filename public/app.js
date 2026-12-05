@@ -26,6 +26,8 @@ const j = async (url, opts) => {
 };
 const post = (url, body) => j(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 let COMPS = [];
+let ME = { role: 'owner', name: null, remote: false };   // identité côté serveur (/api/me)
+const isOwner = () => ME.role === 'owner';
 
 // Barre 1/N/2 : trois segments colorés (domicile bleu, nul gris, extérieur orange), % dans les segments assez larges.
 function bar(p1, pX, p2, big) {
@@ -110,8 +112,10 @@ const resPill = r => `<span class="pill ${r === 'V' ? 'v' : r === 'D' ? 'd' : 'n
 const teamLink = n => `<a class="tn" href="#/equipe/${enc(n)}">${logo(n, 'sm')}<span>${esc(n)}</span></a>`;
 
 // ---------- Favoris (localStorage uniquement) ----------
-const lsGet = (k, def) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* stockage indisponible */ } };
+// Les clés sont préfixées par espace pour les invités (deux espaces sur un même navigateur ne se mélangent pas) ; propriétaire : clés d'origine.
+const lsKey = k => (ME.role === 'guest' ? k.replace(/^df\./, 'df.sp:' + ME.name.toLowerCase() + '.') : ME.role === 'anon' ? k.replace(/^df\./, 'df.anon.') : k);
+const lsGet = (k, def) => { try { const v = localStorage.getItem(lsKey(k)); return v == null ? def : JSON.parse(v); } catch { return def; } };
+const lsSet = (k, v) => { try { localStorage.setItem(lsKey(k), JSON.stringify(v)); } catch { /* stockage indisponible */ } };
 const favs = () => { const f = lsGet('df.fav', {}); return { comp: Array.isArray(f.comp) ? f.comp : [], team: Array.isArray(f.team) ? f.team : [] }; };
 const isFav = (kind, key) => favs()[kind].includes(key);
 const favStar = (kind, key) => `<button type="button" class="star ${isFav(kind, key) ? 'on' : ''}" data-fav="${kind}" data-key="${esc(key)}" title="Ajouter ou retirer des favoris" aria-label="Favori">${isFav(kind, key) ? '★' : '☆'}</button>`;
@@ -565,6 +569,7 @@ function roiTable(title, rows, first) {
 }
 
 async function pageParis() {
+  if (ME.role === 'anon') return pageConnexion();
   const period = lsGet('df.parisPeriod', 'all');
   const d = await j(`/api/bets?period=${period}`);
   const s = d.stats, sel = d.bankrolls.find(b => b.id === d.selected), br = d.breakdown;
@@ -815,10 +820,10 @@ async function pageAlgos() {
   const [d, meta] = await Promise.all([j('/api/algos'), algoMeta()]);
   $app.innerHTML = `<h1>Algorithmes</h1>
   ${savoir(`Le test sur le passé rejoue la règle avec les seules données antérieures à chaque match ; résultats passés ≠ résultats futurs. Aucun gain garanti.`)}
-  <div class="row" style="margin-bottom:10px"><a href="#/algorithmes/new"><button class="primary">+ Nouvel algorithme</button></a></div>
+  <div class="row owner-only" style="margin-bottom:10px"><a href="#/algorithmes/new"><button class="primary">+ Nouvel algorithme</button></a></div>
   <div class="card scroll"><table><thead><tr><th>Nom</th><th>Marché</th><th>État</th><th class="n">Matchs à venir</th><th class="n">ROI backtest</th><th class="n">ROI suivi</th></tr></thead><tbody>
   ${d.algos.map(a => `<tr><td><a href="#/algorithmes/${a.id}">${esc(a.name)}</a>${a.example ? ' <span class="pill">exemple</span>' : ''}</td><td>${esc(meta.markets[a.market])}</td>
-    <td><button class="sm ${a.active ? 'primary' : ''}" data-tg="${a.id}" data-on="${a.active ? 1 : 0}">${a.active ? 'Actif' : 'Inactif'}</button></td>
+    <td><button class="sm owner-only ${a.active ? 'primary' : ''}" data-tg="${a.id}" data-on="${a.active ? 1 : 0}">${a.active ? 'Actif' : 'Inactif'}</button></td>
     <td class="n">${a.upcoming}</td><td class="n">${a.backtest.hasOdds ? roiTxt(a.backtest.roi) : '<span class="muted">n/a</span>'}<div class="small muted">${a.backtest.n} paris${a.backtest.hasOdds ? '' : ' · réussite ' + pc(a.backtest.hitRate)}</div></td>
     <td class="n">${roiTxt(a.tracking.roi)}<div class="small muted">${a.tracking.settled} réglés · ${a.tracking.pending} en cours</div></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucun algorithme.</td></tr>'}</tbody></table></div>`;
   $app.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => post(`/api/algos/${b.dataset.tg}/active`, { active: b.dataset.on !== '1' }).then(() => route()).catch(e => notify(e.message)));
@@ -902,7 +907,7 @@ async function pageAlgo(id, p) {
   $app.innerHTML = `<h1>${esc(a.name)} <span class="pill">${esc(meta.markets[a.market])}</span> <span class="pill ${a.active ? 'v' : ''}">${a.active ? 'actif' : 'inactif'}</span></h1>
   <p class="small muted">${a.conditions.map(c => esc(condText(c, meta))).join(' ET ') || 'Aucune condition'}${a.reliable ? ' ET fiabilité (≥10 matchs)' : ''} · ${a.comps.length ? a.comps.map(esc).join(', ') : 'tous les championnats'}</p>
   <div class="row" style="margin-bottom:12px"><span class="tabs row">${tabs.map(t => `<button data-tab="${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}</button>`).join('')}</span>
-    <button class="sm" id="al-act">${a.active ? 'Désactiver' : 'Activer'}</button><a href="#/algorithmes/${id}/edit"><button class="sm">Modifier</button></a><button class="sm" id="al-del">Supprimer</button><span id="al-conf"></span></div>
+    <button class="sm owner-only" id="al-act">${a.active ? 'Désactiver' : 'Activer'}</button><a class="owner-only" href="#/algorithmes/${id}/edit"><button class="sm">Modifier</button></a><button class="sm owner-only" id="al-del">Supprimer</button><span id="al-conf"></span></div>
   ${body}`;
   $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { location.hash = `#/algorithmes/${id}?tab=${b.dataset.tab}`; });
   document.getElementById('al-act').onclick = () => post(`/api/algos/${id}/active`, { active: !a.active }).then(() => route()).catch(e => notify(e.message));
@@ -937,7 +942,7 @@ async function pageDonnees() {
   const m = d.meta;
   const rep = m ? m.report : [];
   $app.innerHTML = `<h1>Données</h1>
-  <div class="card row"><button class="primary" id="upd" ${d.updating ? 'disabled' : ''}>${d.updating ? 'Mise à jour…' : 'Mettre à jour les données'}</button>
+  <div class="card row"><button class="primary owner-only" id="upd" ${d.updating ? 'disabled' : ''}>${d.updating ? 'Mise à jour…' : 'Mettre à jour les données'}</button>
     <span class="muted small">${m ? 'Dernière mise à jour : ' + new Date(m.updatedAt).toLocaleString('fr-FR') : 'Jamais mis à jour'} · ${d.total} matchs · ${d.eloClubs} clubs Elo · clé football-data.org : ${d.hasKey ? 'présente' : 'absente (optionnelle)'}</span></div>
   <p class="small muted">Mise à jour automatique au démarrage si les données ont plus de 3 h, puis toutes les 3 h tant que l'appli tourne.</p>
   ${d.unknownNames && d.unknownNames.length ? `<div class="note"><b>Clubs non reconnus (${d.unknownNames.length})</b> : leurs matchs ESPN sont ignorés pour ne pas créer de doublon : ${esc(d.unknownNames.join(', '))}. À ajouter dans lib/aliases.js.</div>` : ''}
@@ -947,6 +952,7 @@ async function pageDonnees() {
   <div class="note">Europa League, Conference League, calendrier de la Ligue des champions et calendrier des championnats au-delà d'une semaine : source ESPN (API publique non officielle, sans clé), susceptible de changer ou de disparaître. Estimations via Elo et stats nationales des clubs.</div>
   ${rep.length ? `<h2>Rapport de la dernière mise à jour</h2><div class="card scroll"><table><tbody>${rep.filter(r => r.state !== 'frais').map(r => `<tr><td>${esc(r.source)}</td><td>${esc(r.item)}</td><td><span class="pill ${r.state === 'echec' ? 'd' : 'warn'}">${esc(r.state)}</span></td><td class="small muted">${esc(r.error || '')}</td></tr>`).join('') || '<tr><td class="muted">Toutes les sources ont répondu.</td></tr>'}</tbody></table></div>` : ''}`;
   const btn = document.getElementById('upd');
+  if (isOwner()) spacesSection();
   btn.onclick = async () => { btn.disabled = true; try { await post('/api/update'); } catch (e) { notify(e.message); } route(); };
   if (d.updating) pollTimer = setTimeout(() => { if (location.hash.startsWith('#/donnees')) pageDonnees(); }, 2000);
 }
@@ -1110,7 +1116,7 @@ function pageGuide() {
 // Plan : accueil | matchs, match/:id | analyses (hub) -> classements, comparer, equipes, equipe/:nom, buteurs, series, minutes, evenements,
 //        value, combine, algorithmes[/:id|/new|/:id/edit], donnees | paris (suivi) -> fiabilite, historique | favoris (depuis l'accueil) | guide
 const SUBTABS = { paris: [['paris', 'Suivi des paris'], ['fiabilite', 'Fiabilité du modèle'], ['historique', 'Historique du modèle']] };
-const PARENT = { accueil: 'accueil', favoris: 'accueil', matchs: 'matchs', match: 'matchs', paris: 'paris', fiabilite: 'paris', historique: 'paris', guide: 'guide',
+const PARENT = { accueil: 'accueil', favoris: 'accueil', matchs: 'matchs', match: 'matchs', paris: 'paris', connexion: 'paris', fiabilite: 'paris', historique: 'paris', guide: 'guide',
   analyses: 'analyses', classements: 'analyses', comparer: 'analyses', equipes: 'analyses', equipe: 'analyses', buteurs: 'analyses', series: 'analyses', minutes: 'analyses',
   top: 'analyses', evenements: 'analyses', value: 'analyses', combine: 'analyses', algorithmes: 'analyses', donnees: 'analyses' };
 // Anciennes adresses -> nouvelles (le reste de l'adresse et les paramètres sont conservés).
@@ -1211,6 +1217,7 @@ async function route() {
     else if (seg[0] === 'fiabilite') await pageFiabilite();
     else if (seg[0] === 'combine') await pageCombine();
     else if (seg[0] === 'paris') await pageParis();
+    else if (seg[0] === 'connexion') pageConnexion();
     else if (seg[0] === 'algorithmes' && seg[1] && seg[2] === 'edit') await pageAlgoForm(seg[1]);
     else if (seg[0] === 'algorithmes' && seg[1] === 'new') await pageAlgoForm('new');
     else if (seg[0] === 'algorithmes' && seg[1]) await pageAlgo(seg[1], p);
@@ -1226,7 +1233,7 @@ async function route() {
     else if (seg[0] === 'comparer') await pageComparer(p);
     else if (seg[0] === 'historique') await pageHistorique(p);
     else await pageAujourdhui();
-    if (seg[0] === 'paris') alertsMount();
+    if (seg[0] === 'paris' && ME.role !== 'anon') alertsMount();
     decorate(key);
     if (SUBTABS.paris.some(([k]) => k === seg[0])) { const d0 = $app.querySelector('.ph-d'); const bar = subBar(seg[0]); if (d0) d0.insertAdjacentHTML('afterend', bar); else $app.insertAdjacentHTML('afterbegin', bar); }
   } catch (e) { $app.innerHTML = `<div class="note">Erreur : ${esc(e.message)}</div>`; }
@@ -1335,8 +1342,7 @@ async function startLive() {
   liveTimer = setTimeout(startLive, 30000);
 }
 window.addEventListener('hashchange', route);
-applyMode();
-route();
-alertsStart();
+// Identité d'abord (propriétaire / invité / non connecté), puis l'appli : les clés localStorage dépendent de l'espace.
+j('/api/me').catch(() => ME).then(me => { ME = me; whoRender(); applyMode(); route(); alertsStart(); });
 // Installable (PWA) : service worker minimal, fichiers statiques uniquement (voir sw.js).
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* non bloquant (ex. navigateur sans service worker) */ });

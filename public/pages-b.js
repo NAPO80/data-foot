@@ -426,3 +426,66 @@ async function morningCheck() {
   finally { morningBusy = false; }
 }
 function morningStart() { setInterval(morningCheck, 60000); setTimeout(morningCheck, 5000); }
+
+// ---------- Espaces : identité, connexion invité, gestion par le propriétaire ----------
+function whoRender() {
+  const el = document.getElementById('who'); if (!el) return;
+  document.body.classList.toggle('notowner', ME.role !== 'owner');
+  if (ME.role === 'owner') el.innerHTML = '<span class="nm">Propriétaire</span>';
+  else if (ME.role === 'guest') el.innerHTML = `<span class="nm" title="Espace connecté">${esc(ME.name)}</span><button class="sm" id="logout">Se déconnecter</button>`;
+  else el.innerHTML = '<a href="#/connexion">Se connecter</a>';
+  const b = document.getElementById('logout');
+  if (b) b.onclick = async () => { try { await post('/api/logout'); } catch { /* session déjà fermée */ } location.hash = '#/accueil'; location.reload(); };
+}
+
+function pageConnexion() {
+  if (ME.role === 'owner') { location.hash = '#/paris'; return; }
+  if (ME.role === 'guest') { location.hash = '#/paris'; return; }
+  $app.innerHTML = `<h1>Connexion</h1>
+  <p class="muted">Entrez le nom de votre espace et le code d'accès reçu du propriétaire. Vos paris sont privés : seul votre espace y a accès.</p>
+  <form class="card" id="lg-form" autocomplete="off" style="max-width:380px">
+    <label class="small muted" for="lg-name">Nom de l'espace</label><input id="lg-name" maxlength="40" required style="width:100%;margin-bottom:8px" autocapitalize="off">
+    <label class="small muted" for="lg-code">Code d'accès</label><input id="lg-code" type="password" maxlength="40" required style="width:100%;margin-bottom:10px" autocapitalize="characters">
+    <button class="primary" type="submit">Se connecter</button> <span id="lg-err" class="small" role="alert"></span></form>`;
+  document.getElementById('lg-form').onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    try { await post('/api/login', { name: document.getElementById('lg-name').value, code: document.getElementById('lg-code').value }); location.hash = '#/paris'; location.reload(); }
+    catch (er) { btn.disabled = false; document.getElementById('lg-err').textContent = er.message; document.getElementById('lg-code').value = ''; }
+  };
+}
+
+// Section « Espaces invités » (page Données, propriétaire uniquement).
+async function spacesSection() {
+  const host = document.createElement('div'); host.className = 'owner-only';
+  $app.appendChild(host);
+  let shown = null;   // { name, code } affiché une seule fois
+  const draw = async () => {
+    const { spaces } = await j('/api/spaces');
+    host.innerHTML = `<h2>Espaces invités</h2>
+    <p class="small muted">Partagez le code par message privé ; il donne accès à cet espace seulement.</p>
+    ${shown ? `<div class="note"><b>Code de « ${esc(shown.name)} »</b> : affiché une seule fois, copiez-le maintenant.<div class="code-once" id="sp-code">${esc(shown.code)}</div>
+      <div class="row" style="margin-top:6px"><button class="sm primary" id="sp-copy">Copier</button><button class="sm" id="sp-hide">Fermer</button></div></div>` : ''}
+    <form class="row" id="sp-new" style="margin-bottom:8px"><input id="sp-name" placeholder="Nom de l'espace (ex. prénom)" maxlength="40" required aria-label="Nom du nouvel espace"><button class="primary" type="submit">Créer un espace</button></form>
+    <div class="card scroll"><table><thead><tr><th>Espace</th><th>Créé</th><th>Dernière connexion</th><th class="n">Paris</th><th></th></tr></thead><tbody>
+    ${spaces.map(s => `<tr><td>${esc(s.name)}</td><td class="small">${new Date(s.createdAt).toLocaleDateString('fr-FR')}</td><td class="small">${s.lastLogin ? new Date(s.lastLogin).toLocaleString('fr-FR') : 'jamais'}</td><td class="n">${s.bets}</td>
+      <td><span class="row"><button class="sm" data-reset="${esc(s.id)}">Nouveau code</button><button class="sm" data-del="${esc(s.id)}">Supprimer</button></span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Aucun espace invité.</td></tr>'}</tbody></table></div>
+    <p class="small muted">« Nouveau code » déconnecte l'invité. « Supprimer » déplace son fichier de paris dans data/trash/ (récupérable).</p>`;
+    const run = fn => async () => { try { await fn(); } catch (e) { notify(e.message); } draw().catch(e => notify(e.message)); };
+    document.getElementById('sp-new').onsubmit = ev => { ev.preventDefault(); run(async () => { const r = await post('/api/spaces', { name: document.getElementById('sp-name').value }); shown = { name: r.name, code: r.code }; })(); };
+    host.querySelectorAll('[data-reset]').forEach(b => b.onclick = run(async () => { const r = await post('/api/spaces/reset', { id: b.dataset.reset }); shown = { name: r.name, code: r.code }; }));
+    host.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {   // confirmation en 2 clics
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Confirmer ?'; b.classList.add('primary'); setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Supprimer'; b.classList.remove('primary'); } }, 4000); return; }
+      run(async () => { await post('/api/spaces/delete', { id: b.dataset.del }); shown = null; })();
+    });
+    const cp = document.getElementById('sp-copy');
+    if (cp) {
+      cp.onclick = async () => {
+        try { await navigator.clipboard.writeText(shown.code); notify('Code copié'); }
+        catch { const r = document.createRange(); r.selectNodeContents(document.getElementById('sp-code')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); notify('Sélectionné : copiez avec Cmd+C'); }
+      };
+      document.getElementById('sp-hide').onclick = () => { shown = null; draw(); };
+    }
+  };
+  try { await draw(); } catch (e) { host.innerHTML = `<div class="note">${esc(e.message)}</div>`; }
+}

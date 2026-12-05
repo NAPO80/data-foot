@@ -62,6 +62,11 @@ nav .ic{display:none}
 .seg-ctl button{border:0;background:transparent;color:var(--mut);border-radius:999px;padding:5px 14px;font-weight:600;font-size:var(--fs-sm);min-height:32px;transition:background-color .15s,color .15s}
 .seg-ctl button:hover{color:var(--txt);border-color:transparent}
 .seg-ctl button[aria-pressed=true]{background:var(--acc);color:var(--on-acc)}
+.who{display:inline-flex;align-items:center;gap:var(--s1);color:var(--mut);white-space:nowrap}
+.who button{min-height:32px}
+.notowner .owner-only{display:none!important}
+.code-once{font:700 18px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.06em;user-select:all;word-break:break-all}
+@media(max-width:640px){.who .nm{display:none}}
 .iconlink{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border-radius:var(--r-sm);color:var(--mut);font-weight:700;font-size:var(--fs-lg);transition:background-color .15s,color .15s}
 .iconlink:hover,.iconlink.on{background:var(--card2);color:var(--txt);text-decoration:none}
 .ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
