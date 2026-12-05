@@ -704,4 +704,51 @@ t('API /api/top : structure, seuils respectés, pas de doublon dans le combiné'
   assert.strictEqual(handle('GET', '/api/top', { from: '1' }).json.dates.length, 1);
 });
 
-console.log(`\n${n} tests OK`);
+// ---------- Compositions ESPN (échantillons réels réduits dans scripts/fixtures/) ----------
+const LU = require('../lib/lineups');
+const fx = n => require('./fixtures/' + n + '.json');
+t('Compos : parseur (4-2-3-1 terminé, lignes, remplaçants, changements)', () => {
+  const p = LU.parseSummary(fx('espn_summary_post'));
+  assert.strictEqual(p.state, 'post'); assert.strictEqual(LU.statusOf(p), 'confirmées');
+  for (const s of [p.home, p.away]) {
+    assert.ok(s.published && s.starters.length === 11 && s.bench.length === 9 && s.formation === '4-2-3-1');
+    assert.deepStrictEqual(s.lines.map(l => l.length), [1, 4, 2, 3, 1]);
+    assert.strictEqual(s.absent.length, 0);
+  }
+  assert.ok(p.away.starters.some(x => x.out) && p.away.bench.some(x => x.in));
+});
+t('Compos : postes détaillés absents (3-4-2-1) -> grands postes ; compo non publiée', () => {
+  const p = LU.parseSummary(fx('espn_summary_coarse'));
+  assert.deepStrictEqual(p.home.lines.map(l => l.length), [1, 3, 6, 1]);
+  const u = LU.parseSummary(fx('espn_summary_unpublished'));
+  assert.strictEqual(LU.statusOf(u), 'indisponibles'); assert.ok(!u.home.published && u.home.lines.length === 0);
+  assert.strictEqual(LU.statusOf(LU.parseSummary(null)), 'indisponibles'); // champs manquants : pas d'exception
+  assert.strictEqual(LU.parseSummary({ rosters: [{ homeAway: 'home' }] }).home.published, false);
+});
+t('Compos : impact des meilleurs buteurs (titulaire / remplaçant / hors groupe / inconnu)', () => {
+  const p = LU.parseSummary(fx('espn_summary_post')), h = p.home;
+  const st = h.starters[0], bn = h.bench[0];
+  const r = LU.impact(h, [{ id: st.id, name: st.name, goals: 9 }, { id: null, name: bn.name, goals: 5 }, { id: '1', name: 'Inconnu Total', goals: 4 }], 30);
+  assert.deepStrictEqual(r.map(x => x.status), ['starter', 'bench', 'absent']); near(r[0].share, 0.3);
+  assert.deepStrictEqual(LU.impact(LU.parseSummary(null).home, [{ id: '1', name: 'X', goals: 3 }], 10), []);
+});
+const pend = [], ta = (name, fn) => pend.push(fn().then(() => { n++; console.log('ok -', name); }));
+ta('Compos : cache (10 min, permanent après match, 1 appel max, erreurs)', async () => {
+  LU._reset();
+  const m = { id: 'T|1', comp: 'E0', home: 'A', away: 'B', ko: 1e12, status: 'SCHEDULED', date: '2026-12-05' };
+  let calls = 0, fail = false;
+  const deps = { disk: false, match: id => (id === m.id ? m : null), slugOf: () => 'eng.1', findEvent: async () => '1', stats: () => null,
+    fetchSummary: async () => { calls++; if (fail) throw new Error('réseau'); return fx('espn_summary_unpublished'); } };
+  const now = m.ko - 3600 * 1000;
+  await LU.get(m.id, deps, now); await LU.get(m.id, deps, now + 9 * 60 * 1000);
+  assert.strictEqual(calls, 1);
+  await LU.get(m.id, deps, now + 11 * 60 * 1000); assert.strictEqual(calls, 2);
+  assert.strictEqual((await LU.get(m.id, deps, m.ko - 5 * 3600 * 1000 + 1e9)).status, 'indisponibles');
+  await assert.rejects(() => LU.get('absent', deps, now), e => e.status === 404);
+  LU._reset(); fail = true; calls = 0;
+  await assert.rejects(() => LU.get(m.id, deps, now), e => e.status === 502);
+  await assert.rejects(() => LU.get(m.id, deps, now + 60 * 1000), e => e.status === 502); assert.strictEqual(calls, 1);
+  assert.ok(LU.isFresh({ final: true, at: 0 }, 1e15) && !LU.isFresh({ at: 0 }, LU.TTL + 1) && !LU.isFresh(undefined, 0));
+});
+
+Promise.all(pend).then(() => console.log(`\n${n} tests OK`), e => { console.error(e); process.exit(1); });

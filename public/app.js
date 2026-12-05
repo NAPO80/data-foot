@@ -406,7 +406,7 @@ async function pageMatch(id) {
   <p class="muted" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${compLogo(m.comp, m.compName)} ${esc(m.compName)}${roundLbl(d.round)} · ${dFr(m.date)} ${esc(m.time || '')} ${m.status === 'FINISHED' ? '' : relBadge(d.rel)} ${m.status === 'FINISHED' ? `· <b class="score">Résultat : ${m.hg} - ${m.ag}</b>` : `<span data-live="${esc(m.id)}" data-big="1"></span>`}</p>
   ${m.status === 'FINISHED' ? '' : `<div data-live-ev="${esc(m.id)}" data-big="1" data-home="${esc(m.home)}" data-away="${esc(m.away)}"></div>`}
   <div class="tabs row mtabs" role="tablist">${MT_TABS.map(([k, l]) => `<button type="button" data-mt="${k}" class="${k === defTab ? 'on' : ''}${k === 'minutes' ? ' xp' : ''}">${l}</button>`).join('')}</div>
-  <div class="mpanel" data-p="prono" ${defTab === 'prono' ? '' : 'hidden'}>${verdictHtml}${predHtml}${eloHtml}${contextHtml(d.context)}${ccHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile" class="xp"></div>' : ''}</div>
+  <div class="mpanel" data-p="prono" ${defTab === 'prono' ? '' : 'hidden'}><div id="lu-warn"></div>${verdictHtml}${predHtml}${eloHtml}${contextHtml(d.context)}${ccHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile" class="xp"></div>' : ''}</div>
   <div class="mpanel" data-p="stats" ${defTab === 'stats' ? '' : 'hidden'}><div id="lstats"></div>${lsHtml}
   <h2>Comparaison des équipes</h2>
   <div class="card scroll"><table><thead><tr><th class="n">${esc(m.home)} (domicile)</th><th></th><th class="n">${esc(m.away)} (extérieur)</th></tr></thead><tbody>
@@ -423,7 +423,7 @@ async function pageMatch(id) {
   <div class="card"><b>Forme ${esc(m.away)}</b><div class="row" style="margin-top:6px">${as.form.map(v => resPill(v.res)).join('')}</div></div></div>
   </div>
   <div class="mpanel xp" data-p="minutes" ${defTab === 'minutes' ? '' : 'hidden'}><div id="minpanel">${minutesPanel(d.minutes, m)}</div></div>
-  <div class="mpanel" data-p="compos" ${defTab === 'compos' ? '' : 'hidden'}><div id="lineups" data-id="${esc(m.id)}"></div></div>
+  <div class="mpanel" data-p="compos" ${defTab === 'compos' ? '' : 'hidden'}>${savoir('Source ESPN (non officielle). Les compositions sont publiées environ 1 h avant le coup d\'envoi. Les absences ne sont affichées que si ESPN les publie, ce qui n\'est pas le cas pour les blessures et suspensions en football : le modèle ne connaît pas les absents.')}<div id="lineups" data-id="${esc(m.id)}"></div></div>
   <div class="mpanel" data-p="h2h" ${defTab === 'h2h' ? '' : 'hidden'}><h2>Face-à-face</h2>
   <div class="card">${d.h2h.length ? `<p class="small muted">${d.h2hSummary.n} match(s) dans les données chargées (2 saisons environ) : ${esc(m.home)} ${d.h2hSummary.home} V · ${d.h2hSummary.draw} N · ${esc(m.away)} ${d.h2hSummary.away} V</p><table><tbody>${d.h2h.map(x => `<tr><td class="small muted">${dFr(x.date)}</td><td>${tname(x.home)}</td><td class="n"><b>${x.hg} - ${x.ag}</b></td><td>${tname(x.away)}</td><td class="small muted">${esc(x.comp)}</td></tr>`).join('')}</tbody></table>` : '<span class="muted">Aucun face-à-face dans les données chargées.</span>'}</div></div>`;
   // Compos et stats du match : chargées à la demande (à l'ouverture de l'onglet Stats ou Compos).
@@ -441,6 +441,7 @@ async function pageMatch(id) {
   wireMin();
   $app.querySelector('.mtabs').insertAdjacentHTML('beforebegin', `<p class="row" style="margin:6px 0"><a href="#/comparer?a=${enc(m.home)}&b=${enc(m.away)}">Comparer la forme des deux équipes (graphiques)</a><span class="muted small">· ${favStar('comp', m.comp)} suivre ${esc(m.compName)}</span></p>`);
   openTab(defTab);
+  if (m.status !== 'FINISHED') loadLineups(m.id); // avertissement « buteur pas titulaire » dans l'onglet Prono (cache serveur 10 min)
   if (d.odds) loadOddsProfile(m, { tol: '0.07', scope: 'comp' });
   $app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
     // Saisie de la mise directement dans la ligne (prompt() est bloqué dans certains navigateurs).
@@ -1238,7 +1239,7 @@ let liveTimer = null;
 // ---------- Stats du match (en direct / après match) ----------
 function statsCard(d) {
   if (!d.stats || d.state === 'pre') return '';
-  const t = d.teams || [], hn = (t[0] && t[0].team) || 'Domicile', an = (t[1] && t[1].team) || 'Extérieur';
+  const hn = (d.home && d.home.team) || 'Domicile', an = (d.away && d.away.team) || 'Extérieur';
   const row = s => {
     const tot = s.home + s.away, hw = tot ? (s.home / tot) * 100 : 50;
     const f = v => (s.pct ? v + ' %' : v);
@@ -1251,8 +1252,31 @@ function statsCard(d) {
 }
 
 // ---------- Compositions ----------
+// Avertissement « meilleur buteur pas titulaire » : le modèle ne connaît pas les compositions, on prévient seulement.
+function impactWarn(d) {
+  const out = [];
+  for (const s of ['home', 'away']) for (const x of (d.impact && d.impact[s]) || []) {
+    if (!x.status || x.status === 'starter') continue;
+    const who = `${esc(x.name)} (${x.goals} but${x.goals > 1 ? 's' : ''}${x.share != null ? `, ${pc(x.share)} des buts de ${esc(d[s].team)}` : ''})`;
+    out.push(`<div class="note">⚠ ${who} ${x.status === 'bench' ? 'est remplaçant, pas titulaire' : 'ne figure pas dans le groupe du jour (blessure, suspension ou choix : ESPN ne le précise pas)'} : le modèle ne le sait pas.</div>`);
+  }
+  return out.join('');
+}
+const hhmm = ms => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+function lineupSide(t, imp) {
+  const pl = p => `<span class="lu-p${p.out ? ' out' : ''}" title="${esc(p.pos)}"><b>${esc(p.n)}</b> ${esc(p.name)}${p.in ? ' <span style="color:var(--pos)">▲</span>' : ''}${p.out ? ' <span style="color:var(--live)">▼</span>' : ''}</span>`;
+  if (!t.published) return `<div><b>${tname(t.team)}</b><p class="small muted">Composition pas encore connue.</p></div>`;
+  const hors = (imp || []).filter(x => x.status === 'absent');
+  return `<div><b>${tname(t.team)}</b> ${t.formation ? `<span class="muted small">(${esc(t.formation)})</span>` : ''}
+    <div class="lu-pitch" aria-label="Titulaires de ${esc(t.team)}">${t.lines.slice().reverse().map(l => `<div class="lu-row">${l.map(pl).join('')}</div>`).join('')}</div>
+    <div class="small muted" style="margin:8px 0 2px">Remplaçants</div><div class="lu-bench">${t.bench.map(pl).join('') || '<span class="small muted">–</span>'}</div>
+    <div class="small muted" style="margin:8px 0 2px">Absents</div>
+    ${t.absent.length ? t.absent.map(a => `<div class="small">${esc(a.name)} <span class="muted">${esc(a.reason || 'motif non communiqué')}</span></div>`).join('') : ''}
+    ${hors.map(x => `<div class="small">${esc(x.name)} <span class="muted">(${x.goals} but${x.goals > 1 ? 's' : ''}) : pas dans le groupe du jour, motif inconnu</span></div>`).join('')}
+    ${t.absent.length || hors.length ? '' : '<div class="small muted">Aucune absence communiquée.</div>'}</div>`;
+}
 async function loadLineups(id) {
-  const box = document.getElementById('lineups'), sbox = document.getElementById('lstats');
+  const box = document.getElementById('lineups'), sbox = document.getElementById('lstats'), wbox = document.getElementById('lu-warn');
   if (!box || box.dataset.id !== id) return;
   box.dataset.loaded = '1';
   if (!box.innerHTML) box.innerHTML = '<div class="card small muted">Compositions : chargement…</div>';
@@ -1260,12 +1284,14 @@ async function loadLineups(id) {
     const d = await j('/api/lineups?id=' + enc(id));
     if (document.getElementById('lineups') !== box) return; // page changée entre-temps
     if (sbox) sbox.innerHTML = statsCard(d) || '<div class="card small muted">Stats du match : disponibles une fois le match commencé.</div>';
-    if (!d.available) { box.innerHTML = `<div class="card small muted">Compositions : ${esc(d.reason)}</div>`; return; }
-    const pl = p => `<div class="small" style="display:flex;gap:6px;${p.out ? 'opacity:.55' : ''}"><span class="muted" style="min-width:22px;text-align:right">${esc(p.n)}</span><span>${esc(p.name)}</span><span class="muted">${esc(p.pos)}</span>${p.in ? '<span style="color:var(--pos)">▲ entré</span>' : ''}${p.out ? '<span style="color:var(--live)">▼ sorti</span>' : ''}</div>`;
-    const col = t => `<div><b>${tname(t.team)}</b> ${t.formation ? `<span class="muted small">(${esc(t.formation)})</span>` : ''}
-      <div class="small muted" style="margin:6px 0 2px">Titulaires</div>${t.players.filter(p => p.starter).map(pl).join('')}
-      <div class="small muted" style="margin:8px 0 2px">Remplaçants</div>${t.players.filter(p => !p.starter).map(pl).join('') || '<div class="small muted">–</div>'}</div>`;
-    box.innerHTML = `<h2>Compositions</h2><div class="card"><div class="grid g2">${d.teams.map(col).join('')}</div><p class="small muted" style="margin-top:8px">Source : ESPN (non officielle).</p></div>`;
+    if (wbox) wbox.innerHTML = impactWarn(d);
+    const src = '<p class="small muted" style="margin-top:8px">Source : ESPN (non officielle). ESPN ne publie ni blessures ni suspensions pour le football : seuls les joueurs absents de la feuille de match sont signalés, sans motif.</p>';
+    if (d.status === 'indisponibles') {
+      const when = d.kickoff ? ` (vers ${hhmm(d.kickoff - 3600 * 1000)}, coup d'envoi à ${hhmm(d.kickoff)})` : '';
+      box.innerHTML = `<h2>Compositions</h2><div class="card"><p>Compositions publiées environ 1 h avant le match${when}.</p>${d.note ? `<p class="small muted">${esc(d.note)}</p>` : ''}${src}</div>`;
+      return;
+    }
+    box.innerHTML = `<h2>Compositions</h2>${impactWarn(d)}<div class="card"><div class="grid g2">${lineupSide(d.home, d.impact && d.impact.home)}${lineupSide(d.away, d.impact && d.impact.away)}</div>${d.stale ? '<p class="small muted">Dernière version connue (ESPN injoignable).</p>' : ''}${src}</div>`;
   } catch (e) {
     box.innerHTML = `<div class="card small muted">Compositions indisponibles (${esc(e.message)}).</div>`;
     if (sbox) sbox.innerHTML = '<div class="card small muted">Stats du match indisponibles.</div>';

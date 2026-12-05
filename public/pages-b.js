@@ -273,9 +273,23 @@ async function pageTop(p) {
     <ul class="tc-s">${x.series.map(s => `<li>${esc(s.text)}</li>`).join('')}</ul>${nums(x)}`);
   const comps = [...new Map(d.scorers.map(x => [x.pcomp, x.pcompName])).entries()];
   const sc = d.scorers.filter(x => !comp || x.pcomp === comp).slice(0, 15);
-  const scorerC = x => card(x, `<b>${esc(x.name)}</b> <span class="muted small">${esc(x.team)} · ${x.goals} but(s) en ${x.apps} match(s)</span>
+  // Compo ESPN (publiée ~1 h avant le match) : badge Titulaire / Remplaçant / Absent, sinon « Compo pas encore connue ».
+  let luSt = {};
+  const luOf = x => {
+    const s = luSt[x.id], t = s && s.published ? (x.team === s.homeTeam ? s.home : x.team === s.awayTeam ? s.away : null) : null;
+    if (!t) return null;
+    const is = l => l.some(q => (x.pid && q.id === String(x.pid)) || q.name === x.name);
+    return is(t.starters) ? 'starter' : is(t.bench) ? 'bench' : 'absent';
+  };
+  const LU = { starter: ['Titulaire', 'v'], bench: ['Remplaçant', 'warn'], absent: ['Absent (pas dans le groupe)', 'd'] };
+  const scorerC = x => {
+    const st = luOf(x), b = st ? LU[st] : ['Compo pas encore connue', 'n'];
+    return card(x, `<b>${esc(x.name)}</b> <span class="pill ${b[1]} lu-st" title="Source : compositions ESPN, publiées environ 1 h avant le match">${b[0]}</span> <span class="muted small">${esc(x.team)} · ${x.goals} but(s) en ${x.apps} match(s)</span>
+    ${st && st !== 'starter' ? '<div class="small" style="color:var(--warn)">Ne débute pas le match : la probabilité ci-dessous suppose qu\'il joue autant que d\'habitude.</div>' : ''}
     <div class="tc-n"><span class="pill v" title="Probabilité estimée de marquer">${pc(x.p)}</span> <span class="small">cote juste <b>${f1(x.fair)}</b></span>${help('cotejuste')}</div>
     <div class="small muted xp">Part des buts de l'équipe ${pc(x.part)} (${x.goals} buts sur ${x.teamGoals} + 5 de prudence, plafonnée à ${pc(d.thresholds.partCap)}) · buts attendus de l'équipe ${f1(x.lambda)}</div>`);
+  };
+  const scList = () => list([...sc.filter(x => { const s = luOf(x); return !s || s === 'starter'; }), ...sc.filter(x => { const s = luOf(x); return s && s !== 'starter'; })], scorerC, 'Aucun buteur du classement ne joue sur cette période.');
   const cb = d.combo;
   const combo = cb ? `<div class="card"><div class="tcards" style="margin:0">${cb.legs.map(l => `<a class="tcard" href="#/match/${enc(l.id)}">${head(l)}<div class="tc-b"><b>${esc(l.label)}</b> <span class="pill v">${pc(l.p)}</span> <span class="small">cote ${l.odd ? f1(l.odd) : '<span class="muted">' + f1(l.fair) + ' (estimée)</span>'}</span></div></a>`).join('')}</div>
     <p style="margin:10px 0 4px"><b>Probabilité jointe ${pc(cb.p)}</b> · cote combinée ${cb.estimated ? '≈ ' : ''}<b>${f1(cb.odd)}</b> · cote juste ${f1(cb.fair)}</p>
@@ -285,18 +299,25 @@ async function pageTop(p) {
   <div class="filters"><div class="seg-ctl" role="group" aria-label="Période">${TOP_PERIODS.map(([k, l]) => `<button type="button" data-per="${k}" aria-pressed="${k === per[0]}">${l}</button>`).join('')}</div>
     <span class="muted small">${d.total} match(s) à venir sur la période</span></div>
   ${savoir(`<b>« Sûr » ne veut pas dire gagné</b> : un pari à 70 % est perdu 3 fois sur 10. Les paris listés ici sont simplement les plus probables selon le modèle (au moins ${pc(d.thresholds.safeP)}, avec une cote d'au moins ${f1(d.thresholds.safeOdd)} quand elle existe).
-    Les tendances seules prédisent peu : c'est pourquoi on ne garde que celles que le modèle confirme (au moins ${pc(d.thresholds.trendP)}). Les buteurs sont une estimation qui ne connaît ni les compositions ni le temps de jeu.
+    Les tendances seules prédisent peu : c'est pourquoi on ne garde que celles que le modèle confirme (au moins ${pc(d.thresholds.trendP)}). Les buteurs sont une estimation qui ne connaît pas le temps de jeu ; le badge de compo vient d'ESPN, une fois publiée.
     <b>En moyenne, le modèle ne bat pas les cotes de clôture</b> (voir <a href="#/fiabilite">Fiabilité du modèle</a>). Jeu responsable : ne misez que ce que vous pouvez perdre, 18+, aide : <a href="https://www.joueurs-info-service.fr" target="_blank" rel="noopener noreferrer">joueurs-info-service.fr</a>.`)}
   <h2>Paris les plus probables</h2><p class="muted small">Issues 1/N/2, double chance, plus/moins de 1,5 et 2,5 buts, les deux équipes marquent. Triés par probabilité, un seul pari par match (le plus probable) ; équipes avec au moins 10 matchs analysés.</p>
   ${list(d.safe, safeC, 'Aucun pari ne passe les seuils sur cette période.')}
   <h2>Meilleures cotes (value) ${help('value')}</h2><p class="muted small">Cote du marché supérieure à la cote juste du modèle (marge de 3 à 30 %), triée par étoiles puis marge. Un écart peut être une simple erreur du modèle.</p>
   ${list(d.value, valueC, 'Aucun value bet crédible sur cette période (cotes disponibles seulement pour les grands championnats).')}
-  <h2>Top buteurs</h2><p class="muted small">Estimation, ne connaît pas les compos ni le temps de jeu ; vérifiez que le joueur est titulaire. Probabilité = 1 - exp(-buts attendus de l'équipe × part du joueur × 0,9), volontairement prudente (petits échantillons, remplacements).</p>
+  <h2>Top buteurs</h2><p class="muted small">Estimation, ne connaît pas le temps de jeu. Quand la compo est publiée (environ 1 h avant le match), le badge indique si le joueur est titulaire ; les non-titulaires passent en bas de liste. Probabilité = 1 - exp(-buts attendus de l'équipe × part du joueur × 0,9), volontairement prudente (petits échantillons, remplacements).</p>
   <div class="filters"><select id="top-comp" aria-label="Championnat"><option value="">Tous les championnats</option>${comps.map(([c, n]) => `<option value="${esc(c)}"${c === comp ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-  ${list(sc, scorerC, 'Aucun buteur du classement ne joue sur cette période.')}
+  <div id="top-sc">${scList()}</div>
   <h2>Tendances confirmées par le modèle</h2><p class="muted small">Séries en cours des deux équipes (4 matchs de suite ou 6 sur les 7 derniers), gardées seulement si le modèle donne au moins ${pc(d.thresholds.trendP)} à ce pari.</p>
   ${list(d.trends, trendC, 'Aucune tendance confirmée par le modèle sur cette période.')}
   <h2>Combiné prudent</h2>${combo}`;
   $app.querySelectorAll('[data-per]').forEach(b => b.addEventListener('click', () => go({ d: b.dataset.per })));
   const sel = document.getElementById('top-comp'); if (sel) sel.addEventListener('change', () => go({ comp: sel.value }));
+  // Compos des seuls matchs des buteurs affichés (le serveur met en cache 10 min par match).
+  const mids = [...new Set(sc.map(x => x.id))];
+  if (mids.length) j('/api/lineupstatus?ids=' + enc(mids.join(','))).then(r => {
+    const box = document.getElementById('top-sc');
+    if (!box || !location.hash.startsWith('#/top')) return;
+    luSt = r; box.innerHTML = scList();
+  }).catch(() => { /* badges « pas encore connue » conservés */ });
 }

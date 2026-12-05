@@ -281,3 +281,11 @@ a.tcard:hover{border-color:var(--acc)}
 .tc-b{display:flex;flex-direction:column;gap:6px}.tc-n{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
 ul.tc-s{margin:0;padding-left:18px;font-size:var(--fs-sm)}
 @media (max-width:700px){.tcards{grid-template-columns:1fr}}
+/* Compositions : schéma par lignes (attaque en haut, gardien en bas) */
+.lu-pitch{display:flex;flex-direction:column;gap:6px;margin:6px 0;padding:8px;border-radius:var(--r);background:var(--card2);border:1px solid var(--line)}
+.lu-row{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
+.lu-p{display:inline-flex;align-items:baseline;gap:4px;padding:2px 8px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:var(--fs-sm);max-width:100%}
+.lu-p b{color:var(--mut);font-weight:600;font-size:var(--fs-xs)}
+.lu-p.out{opacity:.55}
+.lu-bench{display:flex;flex-wrap:wrap;gap:4px}
+.pill.lu-st{margin-left:4px}
