@@ -984,6 +984,7 @@ async function pageAujourdhui() {
   const safeRow = x => sub(x) + `<div><b>${esc(x.label)}</b> <span class="pill v">${pc(x.p)}</span> ${starsHtml(x.conf)}${pbar(x.p, 'g')}<div class="small muted xp">Cote juste ${f1(x.fair)}</div></div></a>`;
   const bets = await j('/api/bets').catch(() => null);
   const fv = favs();
+  const mor = await morningData(all.matches).catch(() => null);
   const fd = hasFavs() ? await j('/api/favorites?' + new URLSearchParams({ teams: fv.team.join('|'), comps: fv.comp.join(',') })).catch(() => null) : null;
   const favBlock = `<h2>Mes favoris</h2>` + (hasFavs()
     ? `<div class="card" style="padding:0">${fd && fd.upcoming.length ? fd.upcoming.slice(0, 3).map(matchRow).join('') : '<p class="muted small" style="padding:14px;margin:0">Aucun match à venir connu pour vos favoris.</p>'}</div>
@@ -992,12 +993,13 @@ async function pageAujourdhui() {
   const cards = (live.length ? group(`<div class="ch"><span class="livebadge">EN DIRECT</span><span class="cnt">${live.length} match(s)</span></div>`, live, true) : '')
     + gl.map(([code, g]) => group(`<div class="ch">${favStar('comp', code)} ${compLogo(code, g.name)} <span>${esc(g.name)}</span><span class="cnt">${g.ms.length} match(s)</span></div>`, g.ms, false)).join('');
   $app.innerHTML = `<div class="dayhead"><h1>Accueil</h1><span class="muted small">${dFr(d.today)} · ${d.total} match(s) à jouer${only ? ' (filtre favoris actif)' : ''}</span></div>
-  ${welcomeHtml()}${limitBanner(bets)}<a class="toplink" href="#/top"><b>Top du jour</b><span class="small muted">Paris les plus probables, meilleures cotes, buteurs et tendances</span><span aria-hidden="true">&rarr;</span></a><div class="filters">${favToggleBtn()}</div>
+  ${welcomeHtml()}${limitBanner(bets)}${mor ? morningCardHtml(mor) : ''}<a class="toplink" href="#/top"><b>Top du jour</b><span class="small muted">Paris les plus probables, meilleures cotes, buteurs et tendances</span><span aria-hidden="true">&rarr;</span></a><div class="filters">${favToggleBtn()}</div>
   ${savoir(`Les probabilités viennent d'un modèle simple qui ne bat pas le marché en moyenne. « Le plus sûr » veut dire « le plus probable », pas certain. Une marge positive peut être une erreur du modèle. Les étoiles mesurent la solidité des données, pas la chance de gagner. Aucun gain garanti.${help('etoiles')}`)}
     ${cards || empty(only ? 'Aucun match aujourd\'hui pour vos favoris (désactivez le filtre ou ajoutez des ★).' : 'Aucun match aujourd\'hui.')}
   ${favBlock}
   <div class="xp"><h2>Meilleurs value bets du jour ${help('value')}</h2><p class="muted small">Triés par étoiles puis par marge ; marges au-delà de 30 % écartées (grosses cotes peu crédibles).</p><div class="card" style="padding:0">${value.map(valueRow).join('') || empty('Aucun value bet crédible aujourd\'hui (marge entre 3 et 30 % ; cotes disponibles seulement pour les grands championnats sur la semaine à venir)')}</div></div>
   <h2>Matchs les plus sûrs</h2><div class="card" style="padding:0">${safe.map(safeRow).join('') || empty('Aucun match du jour avec assez de données')}</div>`;
+  morningCardMount();
 }
 
 // ---------- Fiabilité du modèle ----------

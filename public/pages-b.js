@@ -212,6 +212,7 @@ function alertsMount() {
     rerender();
     if (on) alertsCheck(true);
   };
+  morningCfgMount();
 }
 const alertId = v => `${v.id}|${v.market}`;
 function alertShow(title, body, tag) {
@@ -250,6 +251,7 @@ async function alertsCheck(manual) {
 function alertsStart() {
   setInterval(alertsCheck, ALERT_EVERY_MS);
   setTimeout(alertsCheck, 4000);
+  morningStart();
 }
 
 // ---------- Top du jour (#/top) : paris les plus probables, value, buteurs, tendances, combiné prudent ----------
@@ -321,3 +323,106 @@ async function pageTop(p) {
     luSt = r; box.innerHTML = scList();
   }).catch(() => { /* badges « pas encore connue » conservés */ });
 }
+
+// ---------- Résumé du matin (carte de l'Accueil + notification optionnelle) ----------
+// Fonctions pures : sélection des ligues, des value bets, texte du résumé, déclenchement.
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const morningLeagues = (alertComps, favComps) => (alertComps.length ? alertComps : favComps.length ? favComps : []);   // [] = toutes
+const morningScope = (alertComps, favComps) => (alertComps.length ? 'tes ligues surveillées (alertes)' : favComps.length ? 'tes championnats favoris' : 'tous les championnats');
+function morningValuePick(value, comps, min, n = 3) {
+  return value.filter(v => v.edge >= min - 1e-9 && (!comps.length || comps.includes(v.comp)))
+    .sort((a, b) => ((b.conf && b.conf.stars) || 0) - ((a.conf && a.conf.stars) || 0) || b.edge - a.edge).slice(0, n);
+}
+function morningLine(nSafe, nValue, nFav, hasFav) {
+  const s = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  return [s(nSafe, 'pari probable', 'paris probables'), `${nValue} value`, ...(hasFav ? [s(nFav, 'match de tes favoris', 'matchs de tes favoris')] : [])].join(' · ');
+}
+function morningNotifBody(m) {
+  const s = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  const x = m.favMs[0] || m.safe[0];
+  const tail = x ? `, ${x.home} – ${x.away}${x.time ? ' ' + x.time : ''}…` : '';
+  return `${s(m.safe.length, 'pari probable', 'paris probables')}, ${s(m.value.length, 'value bet', 'value bets')}${tail}`;
+}
+const morningDue = (cfg, now, sent) => cfg.on && sent !== dayKey(now) && now.getHours() * 60 + now.getMinutes() >= cfg.hour * 60;
+function morningCfg() { const c = lsGet('df.morningCfg', {}) || {}; const h = Number(c.hour); return { on: c.on === true, hour: Number.isInteger(h) && h >= 0 && h <= 23 ? h : 8 }; }
+
+// Données : réutilise /api/top (paris probables), /api/today?all=1 (value bets, comme les alertes) et la liste des matchs du jour.
+async function morningData(dayMatches) {
+  const [top, td] = await Promise.all([j('/api/top?days=1'), j('/api/today?all=1')]);
+  const today = top.dates[0];
+  const ms = dayMatches || (await j(`/api/matches?${new URLSearchParams({ when: 'all', from: today, to: today, limit: 300 })}`).catch(() => ({ matches: [] }))).matches;
+  const ac = alertCfg(), fc = favs().comp, raw = lsGet('df.alerts', null);
+  const comps = morningLeagues(ac.comps, fc), min = raw && Number(raw.min) > 0 ? ac.min : 0.03;
+  const pending = ms.filter(m => m.status !== 'FINISHED');
+  const favMs = hasFavs() ? pending.filter(favMatch).sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99')) : [];
+  const noMatch = !top.total && !pending.length;
+  const tomorrow = noMatch ? await j('/api/top?days=1&from=1').catch(() => null) : null;
+  return { today, safe: top.safe.slice(0, 3), value: morningValuePick(td.value, comps, min), scope: morningScope(ac.comps, fc), min, favMs, noMatch, tomorrow };
+}
+let MORNING_FIRST = null;   // jour détecté comme « première ouverture » pendant cette session de la page
+function morningCardHtml(m) {
+  const day = dayKey(), st0 = lsGet('df.morningState', {}) || {};
+  if (st0.day !== day) { MORNING_FIRST = day; lsSet('df.morningState', { day }); }
+  const st = st0.day === day ? st0 : {}, toggled = typeof st.open === 'boolean';
+  const first = MORNING_FIRST === day && !toggled, open = toggled ? st.open : first;   // 1re ouverture du jour : dépliée et mise en évidence, ensuite repliée
+  const row = x => `<a class="mm-row" href="#/match/${enc(x.id)}"><span class="mm-t">${x.time ? esc(x.time) : ''}</span><span class="mm-m"><b>${esc(x.home)} - ${esc(x.away)}</b><span class="small muted">${esc(x.label)}</span></span>${x.p != null ? `<span class="pill v">${pc(x.p)}</span>` : ''}<span class="small mm-o">${x.odd ? 'cote <b>' + f1(x.odd) + '</b>' : 'cote juste <b>' + f1(x.fair) + '</b>'}</span></a>`;
+  const vrow = x => `<a class="mm-row" href="#/match/${enc(x.id)}"><span class="mm-t">${x.time ? esc(x.time) : ''}</span><span class="mm-m"><b>${esc(x.home)} - ${esc(x.away)}</b><span class="small muted">${esc(x.label)} · proba ${pc(x.p)} · cote ${f1(x.odd)}</span></span><span class="pill v">+${pc(x.edge, 1)}</span>${starsHtml(x.conf)}</a>`;
+  const none = t => `<p class="small muted" style="margin:4px 0">${t}</p>`;
+  let body;
+  if (m.noMatch) {
+    const t = m.tomorrow && m.tomorrow.safe.slice(0, 3);
+    body = `<p style="margin:4px 0"><b>Pas de match aujourd'hui dans tes championnats.</b></p>${t && t.length ? `<h3 class="mm-h">Aperçu de demain : paris probables</h3>${t.map(x => row({ ...x, time: x.time })).join('')}` : none('Rien non plus de prévu demain.')}`;
+  } else {
+    body = `<h3 class="mm-h">Les 3 paris les plus probables</h3>${m.safe.map(row).join('') || none('Aucun pari ne passe les seuils aujourd\'hui.')}
+      <h3 class="mm-h">Value bets de tes ligues <span class="small muted">(${esc(m.scope)}, marge d'au moins ${Math.round(m.min * 100)} %)</span></h3>${m.value.map(vrow).join('') || none('Aucun value bet crédible aujourd\'hui (cotes disponibles seulement pour les grands championnats).')}
+      <h3 class="mm-h">Les matchs de tes favoris aujourd'hui</h3>${hasFavs()
+        ? (m.favMs.length ? `<div class="mm-fav">${m.favMs.slice(0, 5).map(matchRow).join('')}</div>${m.favMs.length > 5 ? `<p class="small muted" style="margin:4px 0">+ ${m.favMs.length - 5} autre(s) dans <a href="#/favoris">Mes favoris</a></p>` : ''}` : none('Aucun de tes favoris ne joue aujourd\'hui.'))
+        : `<p class="small" style="margin:4px 0"><a class="mm-btn" href="#/favoris">Choisir mes favoris</a></p>`}`;
+  }
+  const line = m.noMatch ? 'pas de match aujourd\'hui' : morningLine(m.safe.length, m.value.length, m.favMs.length, hasFavs());
+  return `<details class="card morning${first ? ' mm-new' : ''}" id="morning"${open ? ' open' : ''}><summary><b>Ton résumé du jour</b>${first ? ' <span class="pill v">nouveau</span>' : ''}<span class="small muted mm-line">${esc(line)}</span></summary>
+    ${body}<p class="small" style="margin:8px 0 0"><a class="mm-btn" href="#/top">Tout voir dans Top du jour</a></p></details>
+    <p class="small muted" style="margin:0 0 var(--gap)">Probables ≠ gagnés ; en moyenne le modèle ne bat pas les cotes de clôture. <a href="#/guide">Voir le Guide</a></p>`;
+}
+function morningCardMount() {
+  const el = document.getElementById('morning'); if (!el) return;
+  el.querySelector('summary').addEventListener('click', () => lsSet('df.morningState', { day: dayKey(), open: !el.open }));   // l'état change après le clic : on enregistre l'inverse
+}
+
+// Réglage dans Mes paris (sous les alertes) et notification (uniquement si Data Foot est ouvert).
+function morningCfgMount() {
+  const anchor = document.getElementById('alerts') || $app.querySelector('h1'); if (!anchor || document.getElementById('morning-cfg')) return;
+  const c = morningCfg();
+  anchor.insertAdjacentHTML('afterend', `<div class="card" id="morning-cfg"><label class="mm-chk"><input type="checkbox" id="mm-on" ${c.on ? 'checked' : ''}> <b>Résumé du matin</b></label>
+    <label class="small" style="margin-left:12px">à <input id="mm-hour" type="number" min="0" max="23" step="1" value="${c.hour}" style="width:70px"> h</label>
+    <p class="small muted" style="margin:8px 0 0"><b>Fonctionne quand Data Foot est ouvert (onglet ou appli installée)</b> : il n'y a pas de serveur de notifications push. Une seule notification par jour, à l'ouverture après l'heure choisie ou quand l'heure arrive. Notifications du navigateur : ${esc(alertPermText())}.</p></div>`);
+  const save = o => { const n = { ...morningCfg(), ...o }; lsSet('df.morningCfg', n); return n; };
+  document.getElementById('mm-hour').onchange = e => { const h = Math.min(23, Math.max(0, parseInt(e.target.value, 10) || 0)); e.target.value = h; save({ hour: h }); notify(`Résumé du matin : ${h} h`); };
+  document.getElementById('mm-on').onchange = async e => {
+    const on = e.target.checked;
+    if (on && hasNotif() && Notification.permission === 'default') { try { await Promise.resolve(Notification.requestPermission()); } catch { /* repli : message dans la page */ } }   // demandée à ce clic seulement
+    save({ on });
+    notify(on ? 'Résumé du matin activé (tant que Data Foot est ouvert)' : 'Résumé du matin désactivé', 4000);
+    const el = document.getElementById('morning-cfg'); if (el) el.remove(); morningCfgMount();
+    if (on) morningCheck();
+  };
+}
+let morningBusy = false;
+async function morningCheck() {
+  const cfg = morningCfg();
+  if (morningBusy || !morningDue(cfg, new Date(), lsGet('df.morningSent', ''))) return;
+  morningBusy = true;
+  try {
+    const m = await morningData();
+    if (m.noMatch && !(m.tomorrow && m.tomorrow.safe.length)) { lsSet('df.morningSent', dayKey()); return; }
+    const title = 'Ton résumé du jour', body = m.noMatch ? 'Pas de match aujourd\'hui dans tes championnats.' : morningNotifBody(m);
+    let shown = false;
+    if (hasNotif() && Notification.permission === 'granted') {
+      try { const n = new Notification(title, { body, tag: 'df-morning', icon: 'icon.svg' }); n.onclick = () => { try { window.focus(); } catch { /* ignoré */ } location.hash = '#/accueil'; n.close(); }; shown = true; } catch { /* repli ci-dessous */ }
+    }
+    if (!shown) notify(`${title} : ${body}`, 10000);
+    lsSet('df.morningSent', dayKey());
+  } catch { /* réessai à la prochaine minute */ }
+  finally { morningBusy = false; }
+}
+function morningStart() { setInterval(morningCheck, 60000); setTimeout(morningCheck, 5000); }

@@ -289,3 +289,22 @@ ul.tc-s{margin:0;padding-left:18px;font-size:var(--fs-sm)}
 .lu-p.out{opacity:.55}
 .lu-bench{display:flex;flex-wrap:wrap;gap:4px}
 .pill.lu-st{margin-left:4px}
+
+/* Résumé du matin */
+details.morning{padding:0}
+details.morning>summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:var(--tap);padding:6px var(--s3);cursor:pointer}
+details.morning>:not(summary){margin-left:var(--s3);margin-right:var(--s3)}
+details.morning[open]>summary{border-bottom:1px solid var(--line);margin-bottom:var(--s2)}
+details.morning.mm-new{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.mm-line{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.mm-h{font-size:var(--fs-sm);margin:10px 0 2px}
+.mm-row{display:flex;align-items:center;gap:8px;min-height:var(--tap);padding:4px 0;color:var(--txt);text-decoration:none;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.mm-t{min-width:44px;font-weight:700}
+.mm-m{display:flex;flex-direction:column;flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.mm-o{white-space:nowrap}
+.mm-fav{margin:0 calc(-1 * var(--s3))}
+a.mm-btn{display:inline-flex;align-items:center;min-height:var(--tap);padding:0 4px}
+.mm-chk{display:inline-flex;align-items:center;gap:8px;min-height:var(--tap)}
+.mm-chk input,#mm-hour{min-height:var(--tap)}
+.mm-chk input{width:24px;height:24px}
+details.morning:last-of-type{margin-bottom:var(--s2)}
