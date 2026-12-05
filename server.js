@@ -10,7 +10,7 @@ const { handle, startAutoUpdate } = require('./lib/api');
 
 const PORT = Number(process.env.PORT) || 5393;
 const PUBLIC = path.join(__dirname, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json; charset=utf-8', '.png': 'image/png' };
 const LOCAL = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 Store.load();

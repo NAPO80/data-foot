@@ -1,0 +1,15 @@
+{
+  "name": "Data Foot",
+  "short_name": "Data Foot",
+  "description": "Analyse de matchs de foot : probabilités, cotes justes et suivi de paris. Outil d'analyse personnel.",
+  "lang": "fr",
+  "start_url": "./#/aujourdhui",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#0f8a56",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

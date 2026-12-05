@@ -2,24 +2,51 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Data Foot - analyse de matchs</title>
+  <meta name="description" content="Analyse de matchs de foot : probabilités, cotes justes et suivi de paris. Outil d'analyse personnel.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0f8a56">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="simple">
+  <script>try{if(JSON.parse(localStorage.getItem('df.mode'))==='expert'){document.body.className='expert'}}catch(e){}</script>
+  <a class="skip" href="#app">Aller au contenu</a>
   <header class="top">
-    <a class="brand" href="#/aujourdhui">Data<span>Foot</span></a>
-    <nav id="nav">
-      <a href="#/aujourdhui" data-r="aujourdhui">Aujourd'hui</a>
-      <a href="#/matchs" data-r="matchs">Matchs</a>
-      <a href="#/competitions" data-r="competitions">Compétitions</a>
-      <a href="#/value" data-r="outils">Outils</a>
-      <a href="#/paris" data-r="paris">Mes paris</a>
+    <a class="brand" href="#/aujourdhui" aria-label="Data Foot, accueil">
+      <svg class="brand-mark" viewBox="0 0 64 64" width="30" height="30" aria-hidden="true" focusable="false">
+        <rect width="64" height="64" rx="14" fill="currentColor"/>
+        <circle cx="45" cy="19" r="6" fill="#fff"/>
+        <rect x="13" y="37" width="9" height="14" rx="2.5" fill="#fff" opacity=".75"/>
+        <rect x="27.5" y="28" width="9" height="23" rx="2.5" fill="#fff" opacity=".88"/>
+        <rect x="42" y="38" width="9" height="13" rx="2.5" fill="#fff"/>
+      </svg>
+      <span class="brand-name">Data<span>Foot</span></span>
+    </a>
+    <nav id="nav" aria-label="Navigation principale">
+      <a href="#/aujourdhui" data-r="aujourdhui"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span class="lb">Aujourd'hui</span></a>
+      <a href="#/matchs" data-r="matchs"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 8l3.5 2.5-1.3 4h-4.4l-1.3-4z"/></svg><span class="lb">Matchs</span></a>
+      <a href="#/competitions" data-r="competitions"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/></svg><span class="lb">Compétitions</span><span class="lb-s" aria-hidden="true">Ligues</span></a>
+      <a href="#/value" data-r="outils" class="xp"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><span class="lb">Outils</span></a>
+      <a href="#/paris" data-r="paris"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/></svg><span class="lb">Mes paris</span></a>
     </nav>
-    <a class="datalink" href="#/donnees" title="Données et mise à jour" aria-label="Données">⚙ <span>Données</span></a>
+    <div class="tools">
+      <div class="seg-ctl" role="group" aria-label="Niveau de détail">
+        <button type="button" data-mode="simple" aria-pressed="true" title="Simple : probabilités, verdict et confiance">Simple</button>
+        <button type="button" data-mode="expert" aria-pressed="false" title="Expert : cotes, marges, cote juste, CLV, Poisson, Elo, calibration">Expert</button>
+      </div>
+      <a class="iconlink" href="#/guide" data-r="guide" title="Guide : comment lire une analyse" aria-label="Guide : comment lire une analyse">?</a>
+      <a class="iconlink datalink" href="#/donnees" data-r="donnees" title="Données et mise à jour" aria-label="Données et mise à jour"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></a>
+    </div>
   </header>
-  <main id="app"><p class="muted">Chargement…</p></main>
-  <footer>Outil d'analyse personnel, aucun gain garanti. Les probabilités sont des estimations issues d'un modèle simple.</footer>
+  <main id="app" tabindex="-1"><p class="muted">Chargement…</p></main>
+  <footer>
+    <p>Outil d'analyse personnel, aucun gain garanti. Les probabilités sont des estimations issues d'un modèle simple. <a href="#/guide">Comment lire une analyse</a></p>
+    <p>18+ : jouer comporte des risques (endettement, isolement, dépendance). Aide : <a href="https://www.joueurs-info-service.fr" target="_blank" rel="noopener noreferrer">joueurs-info-service.fr</a> ou 09 74 75 13 13 (gratuit, anonyme).</p>
+  </footer>
   <script src="app.js"></script>
 </body>
 </html>
