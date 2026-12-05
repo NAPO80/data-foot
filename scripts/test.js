@@ -173,11 +173,14 @@ if (Store.S.matches.length) {
     const d = handle('GET', '/api/match', { id: m.id }).json; assert.ok(d.htPred && d.leagueStats && d.rel);
   });
   t('Séries : réelles, cohérentes avec les matchs', () => {
-    const r = handle('GET', '/api/series', { comp: 'E0' }).json; assert.ok(r.rows.length >= 15);
+    const get = (serie, venue = 'all') => handle('GET', '/api/series', { comp: 'E0', serie, venue, min: '1' }).json;
+    const r = get('noBtts'); assert.ok(r.rows.length >= 3 && r.base && r.base.pct > 0 && r.base.pct < 1);
     const row = r.rows[0], list = Store.S.teamFin.get(row.team).filter(x => /^E0$|^E1$|^SP|^I|^D|^F/.test(x.comp));
-    assert.strictEqual(row.sansBtts, An.run(list, x => !(x.hg > 0 && x.ag > 0)));
-    assert.strictEqual(row.victoires > 0 ? list[list.length - 1].home === row.team ? list[list.length - 1].hg > list[list.length - 1].ag : list[list.length - 1].ag > list[list.length - 1].hg : true, true);
-    assert.ok(r.rows.every(x => x.invaincu >= x.victoires));
+    assert.strictEqual(row.len, An.run(list, x => !(x.hg > 0 && x.ag > 0)));
+    assert.ok(r.rows.every((x, i) => !i || r.rows[i - 1].len >= x.len));
+    const w = get('win'), u = get('unbeaten'), uv = new Map(u.rows.map(x => [x.team, x.len]));
+    assert.ok(w.rows.every(x => uv.get(x.team) >= x.len));        // une série de victoires est aussi une série sans défaite
+    const wh = get('win', 'home'); assert.ok(wh.rows.every(x => x.len >= 1));
   });
   t('Évènements : probabilités entre 0 et 1, triées, avec effectifs', () => {
     for (const ev of ['ht05', 'o15', 'o25', 'btts']) {
@@ -361,5 +364,64 @@ t('Confiance : étoiles 1 à 5, écart énorme pénalisé, sans cote max 3', () 
   const s = Conf.stars({ rel: rel(30), p: 0.5, odd: 2.2 }); assert.ok(s.parts.length === 4 && s.stars >= 1 && s.stars <= 5);
   const v = handle('GET', '/api/value', { min: '0.03' }).json; assert.ok(v.rows.every(x => x.conf && x.conf.stars >= 1 && x.conf.stars <= 5));
   const td = handle('GET', '/api/today').json; assert.ok(td.safe.every(x => x.conf.stars <= 3));
+});
+
+t('Minutes de buts : parsing, tranches, rattachement, csc, incohérences', () => {
+  const GM = require('../lib/goalMinutes');
+  assert.deepStrictEqual(GM.parseMinute("21'"), { eff: 21, add: 0, p: 1 });
+  assert.deepStrictEqual(GM.parseMinute("45'+2'"), { eff: 45, add: 2, p: 1 });
+  assert.deepStrictEqual(GM.parseMinute("90'+3'"), { eff: 90, add: 3, p: 2 });
+  assert.deepStrictEqual(GM.parseMinute("57'"), { eff: 57, add: 0, p: 2 });
+  assert.strictEqual(GM.parseMinute(''), null);
+  const b = (min) => GM.bin15(['h', ...Object.values(GM.parseMinute(min))]);
+  assert.deepStrictEqual(["15'", "16'", "45'+1'", "46'", "75'", "76'", "90'+4'"].map(b), [0, 1, 2, 3, 4, 5, 5]);
+  const mk = (id, date, home, away, hg, ag) => ({ id, comp: 'E0', season: '2627', date, home, away, hg, ag, status: 'FINISHED' });
+  const matches = [mk('a', '2026-08-15', 'Arsenal', 'Chelsea', 2, 1), mk('b', '2026-08-16', 'Man City', 'Liverpool', 1, 0), mk('c', '2026-08-17', 'Everton', 'Fulham', 3, 0)];
+  const goal = (min, teamId, extra = {}) => ({ min, sort: 0, teamId, pen: false, og: false, ...extra });
+  const ev = (id, date, h, a, goals) => ({ comp: 'E0', id, date, completed: true, home: { id: h[0], name: h[1] }, away: { id: a[0], name: a[1] }, goals });
+  const events = [
+    // date UTC la veille (±1 jour) ; csc : teamId = bénéficiaire (ici Chelsea marque contre son camp -> Arsenal crédité)
+    ev('e1', '2026-08-14T23:00Z', ['1', 'Arsenal'], ['2', 'Chelsea'], [goal("88'", '2'), goal("12'", '1'), goal("45'+2'", '1', { og: true })]),
+    // équipes inversées côté ESPN : rattaché quand même, côtés remis à l'endroit
+    ev('e2', '2026-08-16T15:00Z', ['9', 'Liverpool'], ['8', 'Manchester City'], [goal("90'+1'", '8')]),
+    // incohérent : 1 but ESPN pour 3 au score
+    ev('e3', '2026-08-17T15:00Z', ['5', 'Everton'], ['6', 'Fulham'], [goal("30'", '5')]),
+  ];
+  const r = GM.link(events, matches);
+  assert.deepStrictEqual(r.goals.a.map(g => g[0] + g[1]), ['h12', 'h45', 'a88']);       // trié par minute ; csc compté pour Arsenal
+  assert.strictEqual(r.goals.a[1][5], 1); assert.strictEqual(r.goals.a[1][2], 2);          // drapeau csc et temps additionnel conservés
+  assert.deepStrictEqual(r.goals.b.map(g => g[0] + g[1] + '+' + g[2]), ['h90+1']);         // Man City est bien à domicile côté local
+  assert.ok(!r.goals.c); assert.strictEqual(r.report.E0['2627'].inconsistent, 1); assert.strictEqual(r.report.E0['2627'].linked, 2);
+  const gm = r.goals;
+  const ag = GM.teamAgg('Arsenal', [matches[0]], gm);
+  assert.strictEqual(ag.n, 1); assert.strictEqual(ag.goalsFor, 2); assert.strictEqual(ag.goalsAgainst, 1);
+  assert.deepStrictEqual(ag.for15, [0.5, 0, 0.5, 0, 0, 0]); assert.deepStrictEqual(ag.against15, [0, 0, 0, 0, 0, 1]);
+  assert.strictEqual(ag.late, 1); assert.strictEqual(ag.early15, 1); assert.strictEqual(ag.firstScored, 1); assert.strictEqual(ag.winFirst, 1);
+  near(ag.avgFirst, 12);
+});
+t('Séries : table de définitions (43 séries), séries en cours, lieu, mi-temps manquante', () => {
+  const Ser = require('../lib/series');
+  assert.ok(Ser.DEFS.length >= 40); assert.strictEqual(new Set(Ser.DEFS.map(d => d.id)).size, Ser.DEFS.length);
+  assert.ok(Ser.DEFS.every(d => Ser.GROUPS.some(g => g[0] === d.group)));
+  const mk = (i, home, away, hg, ag, hthg, htag, season = '2627') => ({ id: 'm' + i, comp: 'E0', season, home, away, hg, ag, hthg, htag, status: 'FINISHED' });
+  // Équipe X, du plus ancien au plus récent
+  const L = [mk(1, 'X', 'A', 0, 2, 0, 1), mk(2, 'B', 'X', 1, 2, 1, 0), mk(3, 'X', 'C', 3, 0, 2, 0), mk(4, 'D', 'X', 1, 1, null, null), mk(5, 'X', 'E', 2, 0, 1, 0)];
+  const run = (id, v = 'all', ctx = {}) => Ser.runFor(L, Ser.BY_ID.get(id), 'X', v, ctx);
+  assert.strictEqual(run('win'), 1);                 // m5 gagné, le nul m4 coupe
+  assert.strictEqual(run('unbeaten'), 4);            // m5, m4, m3, m2 ; la défaite m1 coupe
+  assert.strictEqual(run('cleanSheet'), 1);          // m5 seul (m4 : 1 encaissé)
+  assert.strictEqual(run('o15'), 5); assert.strictEqual(run('o25'), 0);   // totaux 2,3,3,2,2
+  assert.strictEqual(run('htLead'), 2);              // m5, (m4 sans mi-temps : ignoré), m3 ; m2 mené à la MT coupe
+  assert.strictEqual(run('win', 'home'), 2); assert.strictEqual(run('win', 'away'), 0);   // domicile : m5, m3 ; extérieur : m4 nul
+  assert.strictEqual(run('draw'), 0); assert.strictEqual(run('noDraw'), 1);
+  const gm = { m5: [['h', 80, 0, 2, 0, 0]], m3: [['h', 10, 0, 1, 0, 0]], m2: [['h', 70, 0, 2, 0, 0], ['a', 85, 0, 2, 0, 0]] };
+  assert.strictEqual(run('late75', 'all', { gm }), 1);       // m5 oui ; m3 (but à la 10e) coupe ; m4 sans minutes ignoré
+  assert.strictEqual(run('scoresFirst', 'all', { gm }), 2);  // m5, m3 ; m2 : l'adversaire ouvre le score
+  assert.strictEqual(run('late75', 'all', {}), 0);           // sans données de minutes : aucune série
+  const base = Ser.baseFreq(L, 'E0', '2627', Ser.BY_ID.get('win'), 'all', {});
+  assert.strictEqual(base.n, 10); assert.strictEqual(base.k, 4);   // victoires : X 3 (m2, m3, m5) + A (m1) ; point de vue des deux équipes
+  assert.strictEqual(Ser.resolve('avec25').id, 'o25');             // ancienne clé d'algorithme
+  const api = handle('GET', '/api/series', { comp: 'E0', serie: 'btts', venue: 'home', min: '1' }).json;
+  assert.ok(Array.isArray(api.rows) && api.defs.length >= 40 && api.venue === 'home');
 });
 console.log(`\n${n} tests OK`);

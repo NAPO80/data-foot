@@ -122,3 +122,12 @@ button.favtoggle.on{background:var(--warn);color:#1a1405;border-color:var(--warn
 
 /* Pastilles de forme sur une ligne dans les tableaux (évite des lignes très hautes sur mobile) */
 td .row{flex-wrap:nowrap;white-space:nowrap}
+
+.mb{display:grid;grid-template-columns:52px 1fr 36px;gap:6px;align-items:center;margin:3px 0}
+.mbl{text-align:right}.mbv{text-align:right;font-variant-numeric:tabular-nums}
+.mbt{position:relative;display:block;height:10px;background:var(--line);border-radius:3px}
+.mbt i{display:block;height:100%;border-radius:3px}
+.mbt u{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--txt);opacity:.8;text-decoration:none}
+
+/* Pourcentages des indicateurs sans retour à la ligne */
+td.n b{white-space:nowrap}

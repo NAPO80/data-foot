@@ -6,6 +6,8 @@ const f1 = (x, d = 2) => (x == null ? '–' : Number(x).toFixed(d));
 const money = x => (x == null ? '–' : (x < 0 ? '-' : '') + Math.abs(x).toFixed(2) + ' €');
 const enc = encodeURIComponent;
 // Message temporaire en bas de l'écran (remplace alert(), bloqué dans certains navigateurs).
+// Libellé de journée : les identifiants techniques d'ESPN (ex. « 2026-27-ligue-1 ») ne sont pas affichés.
+const roundLbl = r => (r && !/^\d{4}-\d{2}-/.test(r) ? ' · ' + esc(r) : '');
 const notify = msg => {
   const t = document.createElement('div');
   t.textContent = msg;
@@ -111,7 +113,7 @@ function matchRow(m) {
   const edge = m.bestEdge != null && m.bestEdge >= 0.05 ? ` <span class="pill v" title="Écart modèle / cote, à prendre avec prudence">marge ${pc(m.bestEdge)}</span>` : '';
   return `<a class="mrow${m.live ? ' live' : ''}" href="#/match/${mid}">
     <div class="mtime">${m.time ? `<b>${esc(m.time)}</b>` : ''}<span>${dFr(m.date)}</span>${m.live ? '<span class="livebadge">EN DIRECT</span>' : ''}<span data-live="${esc(m.id)}"></span></div>
-    <div class="mteams"><div class="tl">${tname(m.home)}</div><div class="tl">${tname(m.away)}</div><div class="small muted">${esc(m.compName)}${m.round ? ' · ' + esc(m.round) : ''}${m.hasOdds ? ' · cotes' : ''}${edge} ${fin ? '' : relBadge(m.rel)}</div><div class="small" data-live-ev="${esc(m.id)}"></div></div>
+    <div class="mteams"><div class="tl">${tname(m.home)}</div><div class="tl">${tname(m.away)}</div><div class="small muted">${esc(m.compName)}${roundLbl(m.round)}${m.hasOdds ? ' · cotes' : ''}${edge} ${fin ? '' : relBadge(m.rel)}</div><div class="small" data-live-ev="${esc(m.id)}"></div></div>
     <div class="mres">${res}</div></a>`;
 }
 
@@ -254,7 +256,7 @@ async function pageEquipe(name, p) {
   $app.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { location.hash = `#/equipe/${enc(name)}?scope=${b.dataset.s}`; });
 }
 
-const MT_TABS = [['prono', 'Prono'], ['stats', 'Stats'], ['compos', 'Compos'], ['h2h', 'Face-à-face']];
+const MT_TABS = [['prono', 'Prono'], ['stats', 'Stats'], ['minutes', 'Minutes'], ['compos', 'Compos'], ['h2h', 'Face-à-face']];
 function oddsCell(o) { return o ? f1(o) : '–'; }
 
 async function pageMatch(id) {
@@ -325,7 +327,7 @@ async function pageMatch(id) {
   const eh = d.elo.home, ea = d.elo.away;
   const eloHtml = eh.internal != null || ea.internal != null ? `<p class="small muted">Elo interne : ${esc(m.home)} ${eh.internal ?? '–'} · ${esc(m.away)} ${ea.internal ?? '–'} (calculé sur l'historique, avantage domicile inclus ; comparable dans la même ligue seulement). Affiché à titre indicatif : il n'améliore pas les prévisions du modèle.</p>` : '';
   $app.innerHTML = `<h1 class="mhead"><span class="mt">${logo(m.home, 'xl')}<a href="#/equipe/${enc(m.home)}">${esc(m.home)}</a></span> <span class="mvs">vs</span> <span class="mt">${logo(m.away, 'xl')}<a href="#/equipe/${enc(m.away)}">${esc(m.away)}</a></span></h1>
-  <p class="muted" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${compLogo(m.comp, m.compName)} ${esc(m.compName)}${d.round ? ' · ' + esc(d.round) : ''} · ${dFr(m.date)} ${esc(m.time || '')} ${m.status === 'FINISHED' ? '' : relBadge(d.rel)} ${m.status === 'FINISHED' ? `· <b class="score">Résultat : ${m.hg} - ${m.ag}</b>` : `<span data-live="${esc(m.id)}" data-big="1"></span>`}</p>
+  <p class="muted" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${compLogo(m.comp, m.compName)} ${esc(m.compName)}${roundLbl(d.round)} · ${dFr(m.date)} ${esc(m.time || '')} ${m.status === 'FINISHED' ? '' : relBadge(d.rel)} ${m.status === 'FINISHED' ? `· <b class="score">Résultat : ${m.hg} - ${m.ag}</b>` : `<span data-live="${esc(m.id)}" data-big="1"></span>`}</p>
   ${m.status === 'FINISHED' ? '' : `<div data-live-ev="${esc(m.id)}" data-big="1" data-home="${esc(m.home)}" data-away="${esc(m.away)}"></div>`}
   <div class="tabs row mtabs" role="tablist">${MT_TABS.map(([k, l]) => `<button type="button" data-mt="${k}" class="${k === defTab ? 'on' : ''}">${l}</button>`).join('')}</div>
   <div class="mpanel" data-p="prono" ${defTab === 'prono' ? '' : 'hidden'}>${predHtml}${eloHtml}${ccHtml}${htHtml}${valueHtml}${d.odds ? '<div id="oddsprofile"></div>' : ''}</div>
@@ -344,6 +346,7 @@ async function pageMatch(id) {
   <div class="grid g2"><div class="card"><b>Forme ${esc(m.home)}</b><div class="row" style="margin-top:6px">${hs.form.map(v => resPill(v.res)).join('')}</div></div>
   <div class="card"><b>Forme ${esc(m.away)}</b><div class="row" style="margin-top:6px">${as.form.map(v => resPill(v.res)).join('')}</div></div></div>
   </div>
+  <div class="mpanel" data-p="minutes" ${defTab === 'minutes' ? '' : 'hidden'}><div id="minpanel">${minutesPanel(d.minutes, m)}</div></div>
   <div class="mpanel" data-p="compos" ${defTab === 'compos' ? '' : 'hidden'}><div id="lineups" data-id="${esc(m.id)}"></div></div>
   <div class="mpanel" data-p="h2h" ${defTab === 'h2h' ? '' : 'hidden'}><h2>Face-à-face</h2>
   <div class="card">${d.h2h.length ? `<p class="small muted">${d.h2hSummary.n} match(s) dans les données chargées (2 saisons environ) : ${esc(m.home)} ${d.h2hSummary.home} V · ${d.h2hSummary.draw} N · ${esc(m.away)} ${d.h2hSummary.away} V</p><table><tbody>${d.h2h.map(x => `<tr><td class="small muted">${dFr(x.date)}</td><td>${tname(x.home)}</td><td class="n"><b>${x.hg} - ${x.ag}</b></td><td>${tname(x.away)}</td><td class="small muted">${esc(x.comp)}</td></tr>`).join('')}</tbody></table>` : '<span class="muted">Aucun face-à-face dans les données chargées.</span>'}</div></div>`;
@@ -354,6 +357,12 @@ async function pageMatch(id) {
     if (k === 'stats' || k === 'compos') { const lu = document.getElementById('lineups'); if (lu && !lu.dataset.loaded) loadLineups(m.id); }
   };
   $app.querySelectorAll('[data-mt]').forEach(b => b.onclick = () => openTab(b.dataset.mt));
+  const minRedraw = () => { document.getElementById('minpanel').innerHTML = minutesPanel(d.minutes, m); wireMin(); };
+  const wireMin = () => {
+    $app.querySelectorAll('[data-ms]').forEach(b => b.onclick = () => { lsSet('df.minScope', b.dataset.ms); minRedraw(); });
+    $app.querySelectorAll('[data-mw]').forEach(b => b.onclick = () => { lsSet('df.minWin', b.dataset.mw); minRedraw(); });
+  };
+  wireMin();
   openTab(defTab);
   if (d.odds) loadOddsProfile(m, { tol: '0.07', scope: 'comp' });
   $app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
@@ -477,22 +486,107 @@ async function pageParis() {
 }
 
 // ---------- Séries ----------
-const SERIES_COLS = [['sansHT', 'Sans but MT'], ['sans15', 'Sans +1,5'], ['sansBtts', 'Sans BTTS'], ['avec25', 'Avec +2,5'], ['avecBtts', 'Avec BTTS'], ['victoires', 'Victoires'], ['invaincu', 'Sans défaite']];
+const VENUE_OPTS = [['all', 'Tous les matchs'], ['home', 'Domicile'], ['away', 'Extérieur']];
 async function pageSeries(p) {
-  const comp = p.get('comp') || '', sort = SERIES_COLS.some(c => c[0] === p.get('sort')) ? p.get('sort') : 'sansHT';
-  const d = await j(`/api/series?comp=${enc(comp)}`);
-  const rows = d.rows.slice().sort((a, b) => b[sort] - a[sort] || b.n - a.n).slice(0, 100);
+  const comp = p.get('comp') || '', min = Math.max(1, parseInt(p.get('min'), 10) || 3);
+  const venue = VENUE_OPTS.some(v => v[0] === p.get('venue')) ? p.get('venue') : 'all';
+  let d = await j(`/api/series?comp=${enc(comp)}&serie=${enc(p.get('serie') || '')}&venue=${venue}&min=${min}`);
+  const group = (d.groups.some(g => g.id === p.get('group')) ? p.get('group') : d.group);
+  if (group !== d.group && !(p.get('serie') && d.defs.find(x => x.id === p.get('serie') && x.group === group))) {
+    const first = d.defs.find(x => x.group === group);
+    d = await j(`/api/series?comp=${enc(comp)}&serie=${enc(first.id)}&venue=${venue}&min=${min}`);
+  }
   const leagues = COMPS.filter(c => c.league).map(c => `<option value="${c.code}" ${comp === c.code ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-  const go = o => { const n = { comp, sort, ...o }; location.hash = '#/series?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v)); };
+  const opt = (arr, cur) => arr.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const go = o => { const n = { comp, group, serie: d.serie, venue, min, ...o }; location.hash = '#/series?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v)); };
+  const baseTxt = d.base && d.base.pct != null ? `<b>${esc(d.label)}</b> : ${pc(d.base.pct)} des ${venue === 'all' ? 'matchs d\'équipe' : venue === 'home' ? 'matchs à domicile' : 'matchs à l\'extérieur'} en ${esc((COMPS.find(c => c.code === comp) || {}).name || comp)} (saison ${esc(d.base.season)}, ${d.base.n} cas).` : (comp ? 'Fréquence de base indisponible.' : 'Choisissez un championnat pour voir la fréquence de base du critère.');
   $app.innerHTML = `<h1>Séries</h1>
-  <p class="muted small">Nombre de matchs de championnat consécutifs (les plus récents, 2 saisons chargées) avec ou sans l'évènement. Cliquez sur un titre de colonne pour trier. Une série n'est pas une prédiction : elle décrit seulement le passé.</p>
-  <div class="filters"><select id="fc"><option value="">Tous les championnats</option>${leagues}</select><span class="muted small">${d.total} équipes</span></div>
-  <div class="card scroll"><table><thead><tr><th>Équipe</th>${SERIES_COLS.map(c => `<th class="n"><a href="#" data-sort="${c[0]}" style="color:${c[0] === sort ? 'var(--acc)' : 'inherit'}">${c[1]}</a></th>`).join('')}<th>Prochain match</th></tr></thead><tbody>
-  ${rows.map(r => `<tr><td>${teamLink(r.team)}<div class="small muted">${esc((COMPS.find(c => c.code === r.comp) || {}).name || r.comp)} · ${r.n} matchs</div></td>
-    ${SERIES_COLS.map(c => `<td class="n"><a href="#/equipe/${enc(r.team)}" style="color:${r[c[0]] >= 3 ? 'var(--acc)' : 'inherit'};font-weight:${r[c[0]] >= 3 ? 700 : 400}">${r[c[0]]}</a></td>`).join('')}
-    <td class="small">${r.next ? `<a href="#/match/${enc(r.next.id)}">${r.next.home ? 'vs' : '@'} ${esc(r.next.opp)}</a> <span class="muted">${dFr(r.next.date)}</span>` : '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">Aucune donnée.</td></tr>'}</tbody></table></div>`;
+  <p class="muted small">Nombre de matchs de championnat consécutifs (les plus récents, saison en cours et précédente enchaînées) vérifiant le critère. ${d.current ? 'Séries « minutes » : saison en cours seulement, matchs dont les minutes de buts sont connues. ' : ''}Une série ne prédit pas la suite : une fin de série n'est pas plus probable qu'une continuation, elle décrit seulement le passé.</p>
+  <div class="filters"><select id="fc"><option value="">Tous les championnats</option>${leagues}</select>
+    <select id="fg" aria-label="Groupe">${opt(d.groups.map(g => [g.id, g.label]), group)}</select>
+    <select id="fs" aria-label="Série">${opt(d.defs.filter(x => x.group === group).map(x => [x.id, x.label]), d.serie)}</select>
+    <select id="fv" aria-label="Lieu">${opt(VENUE_OPTS, venue)}</select>
+    <label class="small muted">Série minimale <select id="fm">${opt([1, 2, 3, 4, 5, 6, 8].map(x => [x, '≥ ' + x]), min)}</select></label>
+    <span class="muted small">${d.total} équipe(s)</span></div>
+  <div class="note">${baseTxt}</div>
+  <div class="card scroll"><table><thead><tr><th>Équipe</th><th class="n">Série</th><th>Prochain match</th></tr></thead><tbody>
+  ${d.rows.map(r => `<tr><td>${teamLink(r.team)}<div class="small muted">${esc((COMPS.find(c => c.code === r.comp) || {}).name || r.comp)} · ${r.n} matchs</div></td>
+    <td class="n"><a href="#/equipe/${enc(r.team)}" style="color:${r.len >= 3 ? 'var(--acc)' : 'inherit'};font-weight:${r.len >= 3 ? 700 : 400}">${r.len}</a></td>
+    <td class="small">${r.next ? `<a href="#/match/${enc(r.next.id)}">${r.next.home ? 'vs' : '@'} ${esc(r.next.opp)}</a> <span class="muted">${dFr(r.next.date)}</span>` : '<span class="muted">–</span>'}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Aucune équipe avec cette série.</td></tr>'}</tbody></table></div>`;
   document.getElementById('fc').onchange = e => go({ comp: e.target.value });
+  document.getElementById('fg').onchange = e => go({ group: e.target.value, serie: (d.defs.find(x => x.group === e.target.value) || {}).id });
+  document.getElementById('fs').onchange = e => go({ serie: e.target.value });
+  document.getElementById('fv').onchange = e => go({ venue: e.target.value });
+  document.getElementById('fm').onchange = e => go({ min: e.target.value });
+}
+
+// ---------- Minutes de buts ----------
+const MIN_WINDOWS = { 15: ['for15', 'against15'], 10: ['for10', 'against10'] };
+const MIN_COLS = [['for', 'Marqués'], ['against', 'Encaissés']];
+async function pageMinutes(p) {
+  const comp = p.get('comp') || 'E0', venue = VENUE_OPTS.some(v => v[0] === p.get('venue')) ? p.get('venue') : 'all';
+  const win = p.get('win') === '10' ? '10' : '15', what = p.get('what') === 'against' ? 'against' : 'for';
+  const d = await j(`/api/minutes?comp=${enc(comp)}&season=${enc(p.get('season') || '')}&venue=${venue}`);
+  const leagues = COMPS.filter(c => c.league).map(c => `<option value="${c.code}" ${comp === c.code ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const opt = (arr, cur) => arr.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const labels = win === '10' ? d.labels10 : d.labels15, key = MIN_WINDOWS[win][what === 'for' ? 0 : 1];
+  const sortIdx = p.get('sort') != null && p.get('sort') !== '' ? p.get('sort') : '';
+  const val = (r, k) => (k === 'late' ? r.late : k === 'early' ? r.early15 : k === 'first' ? r.firstScored : k === 'avg' ? r.avgFirst : k === 'win' ? r.winFirst : r[key][+k]);
+  let rows = d.rows.slice();
+  if (sortIdx !== '') rows.sort((a, b) => (val(b, sortIdx) ?? -1) - (val(a, sortIdx) ?? -1));
+  const go = o => { const n = { comp, season: d.season, venue, win, what, sort: sortIdx, ...o }; location.hash = '#/minutes?' + new URLSearchParams(Object.entries(n).filter(([, v]) => v !== '' && v != null)); };
+  const L = d.league, cov = d.coverage;
+  const lg = L ? (what === 'for' ? (venue === 'home' ? L['home' + win] : venue === 'away' ? L['away' + win] : L['all' + win]) : (venue === 'home' ? L['away' + win] : venue === 'away' ? L['home' + win] : L['all' + win])) : null;
+  const th = (k, l) => `<th class="n"><a href="#" data-sort="${k}" style="color:${String(sortIdx) === String(k) ? 'var(--acc)' : 'inherit'}">${l}</a></th>`;
+  const cell = (x, ref) => `<td class="n" ${x != null && ref != null && x - ref >= 0.05 ? 'style="color:var(--acc);font-weight:700"' : ''}>${pc(x)}</td>`;
+  $app.innerHTML = `<h1>Minutes de buts</h1>
+  <p class="muted small">Répartition des buts par tranche de temps (temps additionnel rattaché à la 45e ou à la 90e minute). Source : feuilles de match ESPN. Vert : au moins 5 points au-dessus de la moyenne du championnat (affichée sur la dernière ligne).</p>
+  <div class="filters"><select id="mc">${leagues}</select>
+    <select id="ms">${opt((d.seasonsAvailable.length ? d.seasonsAvailable : [d.season || '']).map(x => [x, x ? `20${x.slice(0, 2)}-${x.slice(2)}` : '–']), d.season)}</select>
+    <select id="mv">${opt(VENUE_OPTS.map(([v, l]) => [v, v === 'all' ? 'Tous les matchs' : v === 'home' ? 'Équipe à domicile' : 'Équipe à l\'extérieur']), venue)}</select>
+    <select id="mw">${opt([['15', 'Tranches de 15 min'], ['10', 'Tranches de 10 min']], win)}</select>
+    <select id="mk">${opt(MIN_COLS.map(([v, l]) => [v, 'Buts ' + l.toLowerCase()]), what)}</select></div>
+  <p class="small muted">${cov ? `Couverture : ${cov.linked} match(s) avec minutes sur ${cov.played} joués${cov.inconsistent ? `, ${cov.inconsistent} ignoré(s) pour incohérence avec le score` : ''}.` : ''}</p>
+  <div class="card scroll"><table><thead><tr><th>Équipe</th><th class="n">Matchs</th>${labels.map((l, i) => th(i, l)).join('')}${th('late', 'But après 75e')}${th('early', 'But avant 15e')}${th('avg', '1er but (min)')}${th('first', 'Marque en 1er')}${th('win', 'Victoire si 1er')}</tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${teamLink(r.team)}</td><td class="n">${r.n}</td>${r[key].map(x => cell(x, null)).join('')}<td class="n">${pc(r.late)}</td><td class="n">${pc(r.early15)}</td><td class="n">${r.avgFirst == null ? '–' : f1(r.avgFirst, 0)}</td><td class="n">${pc(r.firstScored)}</td><td class="n">${pc(r.winFirst)}${r.nFirst ? `<span class="small muted"> (${r.nFirst})</span>` : ''}</td></tr>`).join('') || '<tr><td colspan="12" class="muted">Aucune donnée de minutes pour cette saison.</td></tr>'}
+  ${L && lg ? `<tr style="border-top:2px solid var(--line)"><td><b>Moyenne du championnat</b></td><td class="n">${L.n}</td>${lg.map(x => `<td class="n"><b>${pc(x)}</b></td>`).join('')}<td class="n"><b>${pc(L.late)}</b></td><td class="n"><b>${pc(L.early15)}</b></td><td class="n"><b>${L.avgFirst == null ? '–' : f1(L.avgFirst, 0)}</b></td><td class="n">–</td><td class="n">–</td></tr>` : ''}</tbody></table></div>`;
+  document.getElementById('mc').onchange = e => go({ comp: e.target.value, season: '', sort: '' });
+  document.getElementById('ms').onchange = e => go({ season: e.target.value });
+  document.getElementById('mv').onchange = e => go({ venue: e.target.value });
+  document.getElementById('mw').onchange = e => go({ win: e.target.value, sort: '' });
+  document.getElementById('mk').onchange = e => go({ what: e.target.value });
   $app.querySelectorAll('[data-sort]').forEach(a => a.onclick = e => { e.preventDefault(); go({ sort: a.dataset.sort }); });
+}
+
+// Fiche match, onglet « Minutes » : barres par tranche pour chaque équipe (lieu du match, repli « tous matchs » si < 5 matchs).
+function minutesPanel(mn, m) {
+  if (!mn || !mn.home || !mn.away) return '<div class="note">Minutes de buts indisponibles pour ce match (championnat non suivi).</div>';
+  const scope = lsGet('df.minScope') || 'cur', win = lsGet('df.minWin') === '10' ? '10' : '15';
+  const labels = win === '10' ? mn.labels10 : mn.labels15, pcs = x => (x == null ? '–' : Math.round(x * 100) + '%');
+  const bars = (arr, ref, color) => labels.map((l, i) => {
+    const v = arr[i], r = ref ? ref[i] : null, w = v == null ? 0 : Math.min(100, v * 100 * (win === '10' ? 4 : 2.6));
+    return `<div class="mb"><span class="small muted mbl">${l}</span><span class="mbt"><i style="width:${w}%;background:${color}"></i>${r != null ? `<u style="left:${Math.min(100, r * 100 * (win === '10' ? 4 : 2.6))}%" title="Moyenne du championnat : ${pcs(r)}"></u>` : ''}</span><span class="small mbv">${pcs(v)}</span></div>`;
+  }).join('');
+  const card = (team, role, t) => {
+    const x = t[scope], u = x.used, ref = t.league[scope], isHome = role === 'home';
+    const forRef = ref ? (x.fallback ? ref['all' + win] : ref[(isHome ? 'home' : 'away') + win]) : null, agRef = ref ? (x.fallback ? ref['all' + win] : ref[(isHome ? 'away' : 'home') + win]) : null;
+    const note = u.n === 0 ? '<span class="pill warn">aucune donnée de minutes</span>' : `<span class="small muted">${u.n} match(s) ${x.fallback ? `(tous matchs : seulement ${x.nVenue} ${isHome ? 'à domicile' : 'à l\'extérieur'})` : isHome ? 'à domicile' : 'à l\'extérieur'}${u.n < 5 ? ' · échantillon faible' : ''}</span>`;
+    const lgx = ref || {};
+    return `<div class="card"><b>${tname(team, 'sm')}</b> ${note}
+      <div class="grid g2" style="margin-top:8px"><div><div class="small" style="margin-bottom:4px">Buts marqués (${u.goalsFor})</div>${bars(u['for' + win], forRef, 'var(--acc)')}</div>
+      <div><div class="small" style="margin-bottom:4px">Buts encaissés (${u.goalsAgainst})</div>${bars(u['against' + win], agRef, 'var(--bad)')}</div></div>
+      <table style="margin-top:8px"><tbody>
+        <tr><td>But après la 75e (match)</td><td class="n"><b>${pc(u.late)}</b></td><td class="n muted small">champ. ${pc(lgx.late)}</td></tr>
+        <tr><td>But dans les 15 premières min</td><td class="n"><b>${pc(u.early15)}</b></td><td class="n muted small">champ. ${pc(lgx.early15)}</td></tr>
+        <tr><td>Minute moyenne du 1er but</td><td class="n"><b>${u.avgFirst == null ? '–' : f1(u.avgFirst, 0) + 'e'}</b></td><td class="n muted small">champ. ${lgx.avgFirst == null ? '–' : f1(lgx.avgFirst, 0) + 'e'}</td></tr>
+        <tr><td>Marque en premier</td><td class="n"><b>${pc(u.firstScored)}</b></td><td class="n muted small"></td></tr>
+        <tr><td>Victoire quand elle marque en premier</td><td class="n"><b>${pc(u.winFirst)}</b></td><td class="n muted small">${u.nFirst ? 'sur ' + u.nFirst + ' match(s)' : ''}</td></tr></tbody></table></div>`;
+  };
+  const sc = [['cur', 'Saison ' + mn.seasons.cur], ['prev', 'Saison ' + mn.seasons.prev], ['both', 'Les deux']];
+  return `<div class="row" style="margin-bottom:10px"><span class="tabs row">${sc.map(([k, l]) => `<button type="button" data-ms="${k}" class="${k === scope ? 'on' : ''}">${l}</button>`).join('')}</span>
+    <span class="tabs row">${[['15', '15 min'], ['10', '10 min']].map(([k, l]) => `<button type="button" data-mw="${k}" class="${k === win ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+    <p class="small muted">Part des buts par tranche (temps additionnel rattaché à la 45e / 90e). Le trait fin sur chaque barre est la moyenne du championnat. Saison précédente : disponible après « Mettre à jour » (téléchargement unique).</p>
+    <div class="grid g2">${card(m.home, 'home', mn.home)}${card(m.away, 'away', mn.away)}</div>`;
 }
 
 // ---------- Évènements ----------
@@ -525,7 +619,7 @@ const BET_MARKET = { '1': '1', N: 'N', '2': '2', 'O2.5': 'O2.5', 'U2.5': 'U2.5',
 
 function condText(c, meta) {
   const pct = PCT_FIELDS.includes(c.field), f = v => (pct ? pc(v) : String(v));
-  const name = c.field === 'series' ? `Série ${c.side === 'away' ? 'extérieur' : 'domicile'} : ${meta.series[c.serie]}` : meta.fields[c.field];
+  const name = c.field === 'series' ? `Série ${c.side === 'away' ? 'extérieur' : 'domicile'}${c.venue === 'home' ? ' (à domicile)' : c.venue === 'away' ? ' (à l\'extérieur)' : ''} : ${meta.series[(meta.legacy || {})[c.serie] || c.serie]}` : meta.fields[c.field];
   return `${name} ${OP_LABEL[c.op]} ${c.op === 'between' ? f(c.a) + ' et ' + f(c.b) : f(c.a)}`;
 }
 function condValue(c) {
@@ -563,7 +657,7 @@ async function pageAlgoForm(id) {
   const meta = await algoMeta();
   let a = { name: '', market: '1', comps: [], reliable: true, active: false, conditions: [] };
   if (id !== 'new') a = (await j(`/api/algos/${id}`)).algo;
-  const st = { conds: a.conditions.map(c => ({ ...c, a: PCT_FIELDS.includes(c.field) ? c.a * 100 : c.a, b: c.b == null ? '' : PCT_FIELDS.includes(c.field) ? c.b * 100 : c.b })) };
+  const st = { conds: a.conditions.map(c => ({ ...c, serie: c.serie ? (meta.legacy || {})[c.serie] || c.serie : c.serie, a: PCT_FIELDS.includes(c.field) ? c.a * 100 : c.a, b: c.b == null ? '' : PCT_FIELDS.includes(c.field) ? c.b * 100 : c.b })) };
   const sel = (cls, opts, cur) => `<select class="${cls}">${opts.map(o => `<option value="${esc(o[0])}" ${o[0] === cur ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
   $app.innerHTML = `<h1>${id === 'new' ? 'Nouvel algorithme' : 'Modifier : ' + esc(a.name)}</h1>
   <div class="card"><div class="row" style="margin-bottom:10px"><input id="af-name" placeholder="Nom" maxlength="60" value="${esc(a.name)}" style="flex:1;min-width:200px">
@@ -578,14 +672,14 @@ async function pageAlgoForm(id) {
   const draw = () => {
     document.getElementById('af-conds').innerHTML = st.conds.map((c, i) => `<div class="row" data-i="${i}" style="margin-bottom:6px">
       ${sel('cf', Object.entries(meta.fields), c.field)}
-      ${c.field === 'series' ? sel('cs', [['home', 'domicile'], ['away', 'extérieur']], c.side || 'home') + sel('cr', Object.entries(meta.series), c.serie || 'avec25') : ''}
+      ${c.field === 'series' ? sel('cs', [['home', 'domicile'], ['away', 'extérieur']], c.side || 'home') + sel('cr', Object.entries(meta.series), c.serie || 'o25') + sel('cv', [['all', 'tous matchs'], ['home', 'à domicile'], ['away', 'à l\'extérieur']], c.venue || 'all') : ''}
       ${sel('co', meta.ops.map(o => [o, OP_LABEL[o]]), c.op)}
       <input class="ca" type="number" step="any" value="${esc(c.a)}" style="width:90px" aria-label="Valeur">${c.op === 'between' ? `<span class="small muted">et</span><input class="cb" type="number" step="any" value="${esc(c.b)}" style="width:90px" aria-label="Valeur max">` : ''}
       <span class="small muted">${PCT_FIELDS.includes(c.field) ? '%' : ''}</span><button class="sm" data-rm="${i}">Retirer</button></div>`).join('') || '<span class="muted small">Aucune condition : toutes les rencontres du marché correspondraient.</span>';
     document.querySelectorAll('#af-conds [data-i]').forEach(row => {
       const c = st.conds[+row.dataset.i], g = k => row.querySelector(k);
-      g('.cf').onchange = e => { c.field = e.target.value; if (c.field === 'series') { c.serie = c.serie || 'avec25'; c.side = c.side || 'home'; } draw(); };
-      if (g('.cs')) g('.cs').onchange = e => { c.side = e.target.value; }; if (g('.cr')) g('.cr').onchange = e => { c.serie = e.target.value; };
+      g('.cf').onchange = e => { c.field = e.target.value; if (c.field === 'series') { c.serie = c.serie || 'o25'; c.side = c.side || 'home'; c.venue = c.venue || 'all'; } draw(); };
+      if (g('.cs')) g('.cs').onchange = e => { c.side = e.target.value; }; if (g('.cr')) g('.cr').onchange = e => { c.serie = e.target.value; }; if (g('.cv')) g('.cv').onchange = e => { c.venue = e.target.value; };
       g('.co').onchange = e => { c.op = e.target.value; draw(); };
       g('.ca').oninput = e => { c.a = e.target.value; }; if (g('.cb')) g('.cb').oninput = e => { c.b = e.target.value; };
       g('[data-rm]').onclick = () => { st.conds.splice(+row.dataset.i, 1); draw(); };
@@ -594,7 +688,7 @@ async function pageAlgoForm(id) {
   draw();
   document.getElementById('af-add').onclick = () => { st.conds.push({ field: 'prob', op: '>=', a: 55, b: '' }); draw(); };
   document.getElementById('af-save').onclick = async () => {
-    const conditions = st.conds.map(c => { const k = PCT_FIELDS.includes(c.field) ? 0.01 : 1, o = { field: c.field, op: c.op, a: +c.a * k }; if (c.op === 'between') o.b = +c.b * k; if (c.field === 'series') { o.serie = c.serie; o.side = c.side; } return o; });
+    const conditions = st.conds.map(c => { const k = PCT_FIELDS.includes(c.field) ? 0.01 : 1, o = { field: c.field, op: c.op, a: +c.a * k }; if (c.op === 'between') o.b = +c.b * k; if (c.field === 'series') { o.serie = c.serie; o.side = c.side; o.venue = c.venue || 'all'; } return o; });
     const body = { id: id === 'new' ? undefined : id, name: document.getElementById('af-name').value, market: document.getElementById('af-market').value,
       comps: [...document.querySelectorAll('.af-comp:checked')].map(x => x.value), reliable: document.getElementById('af-rel').checked, active: document.getElementById('af-act').checked, conditions };
     try { const r = await post('/api/algos', body); location.hash = `#/algorithmes/${r.algo.id}`; } catch (e) { notify(e.message); }
@@ -777,10 +871,10 @@ async function pageCombine() {
 
 // ---------- Routeur ----------
 const SUBTABS = {
-  competitions: [['classements', 'Classements'], ['buteurs', 'Buteurs'], ['series', 'Séries'], ['equipes', 'Équipes']],
+  competitions: [['classements', 'Classements'], ['buteurs', 'Buteurs'], ['series', 'Séries'], ['minutes', 'Minutes de buts'], ['equipes', 'Équipes']],
   outils: [['value', 'Value bets'], ['evenements', 'Évènements'], ['algorithmes', 'Algorithmes'], ['fiabilite', 'Fiabilité'], ['combine', 'Combiné']],
 };
-const PARENT = { classements: 'competitions', buteurs: 'competitions', series: 'competitions', equipes: 'competitions', equipe: 'competitions', competitions: 'competitions',
+const PARENT = { classements: 'competitions', buteurs: 'competitions', series: 'competitions', minutes: 'competitions', equipes: 'competitions', equipe: 'competitions', competitions: 'competitions',
   value: 'outils', fiabilite: 'outils', combine: 'outils', evenements: 'outils', algorithmes: 'outils', outils: 'outils', match: 'matchs', matchs: 'matchs', paris: 'paris', aujourdhui: 'aujourdhui' };
 const subBar = (parent, cur) => `<div class="subtabs">${SUBTABS[parent].map(([k, l]) => `<a href="#/${k}" class="${k === cur ? 'on' : ''}">${l}</a>`).join('')}</div>`;
 async function route() {
@@ -809,6 +903,7 @@ async function route() {
     else if (seg[0] === 'algorithmes' && seg[1]) await pageAlgo(seg[1], p);
     else if (seg[0] === 'algorithmes') await pageAlgos();
     else if (seg[0] === 'series') await pageSeries(p);
+    else if (seg[0] === 'minutes') await pageMinutes(p);
     else if (seg[0] === 'evenements') await pageEvenements(p);
     else if (seg[0] === 'donnees') await pageDonnees();
     else if (seg[0] === 'matchs') await pageMatchs(p);
